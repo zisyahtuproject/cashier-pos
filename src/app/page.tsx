@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Search,
   ShoppingCart,
@@ -11,6 +11,10 @@ import {
   History,
   X,
   Package,
+  LogIn,
+  LogOut,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   MOCK_CATEGORIES,
@@ -18,6 +22,7 @@ import {
   formatRupiah,
 } from '@/data/mockProducts';
 import {
+  Category,
   CartItem,
   OrderSummary,
   OrderType,
@@ -26,10 +31,18 @@ import {
 } from '@/types/pos';
 import { PaymentModal } from '@/components/pos/PaymentModal';
 import { ReceiptModal } from '@/components/pos/ReceiptModal';
+import { LoginModal } from '@/components/pos/LoginModal';
+import { apiFetch, getAuthToken } from '@/lib/api';
 
 const OUTLET_NAME = 'Zisyahtu POS';
 
 export default function CashierPage() {
+  const [products, setProducts] = useState<Product[]>(MOCK_PRODUCTS);
+  const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);
+  const [isApiConnected, setIsApiConnected] = useState(false);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [showLogin, setShowLogin] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -41,9 +54,113 @@ export default function CashierPage() {
   const [history, setHistory] = useState<OrderSummary[]>([]);
   const [showHistory, setShowHistory] = useState(false);
 
+  const loadProductsFromApi = useCallback(async () => {
+    const token = getAuthToken();
+    setIsLoggedIn(Boolean(token));
+    if (!token) {
+      setIsApiConnected(false);
+      setProducts(MOCK_PRODUCTS);
+      setCategories(MOCK_CATEGORIES);
+      return;
+    }
+
+    try {
+      const res = await apiFetch<{ data?: Record<string, unknown>[] }>(
+        '/products'
+      );
+      const rawList = Array.isArray(res) ? res : res.data || [];
+      if (rawList.length > 0) {
+        const mapped: Product[] = rawList.map((item) => {
+          const catName = String(item.category || 'Umum');
+          return {
+            id: String(item.id),
+            sku: String(item.sku || '-'),
+            name: String(item.product_name || item.name || 'Produk'),
+            price: Number(item.price || 0),
+            stock: Number(item.stock ?? 99),
+            categoryId: catName.toLowerCase(),
+            categoryName: catName,
+          };
+        });
+        const uniqueCats: Category[] = [
+          { id: 'all', name: 'Semua' },
+          ...Array.from(
+            new Map(
+              mapped.map((p) => [p.categoryId, { id: p.categoryId, name: p.categoryName }])
+            ).values()
+          ),
+        ];
+        setProducts(mapped);
+        setCategories(uniqueCats);
+      }
+      setIsApiConnected(true);
+    } catch {
+      setIsApiConnected(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const token = getAuthToken();
+    if (!token) return;
+
+    apiFetch<{ data?: Record<string, unknown>[] }>('/products')
+      .then((res) => {
+        if (!active) return;
+        setIsLoggedIn(true);
+        const rawList = Array.isArray(res) ? res : res.data || [];
+        if (rawList.length > 0) {
+          const mapped: Product[] = rawList.map((item) => {
+            const catName = String(item.category || 'Umum');
+            return {
+              id: String(item.id),
+              sku: String(item.sku || '-'),
+              name: String(item.product_name || item.name || 'Produk'),
+              price: Number(item.price || 0),
+              stock: Number(item.stock ?? 99),
+              categoryId: catName.toLowerCase(),
+              categoryName: catName,
+            };
+          });
+          const uniqueCats: Category[] = [
+            { id: 'all', name: 'Semua' },
+            ...Array.from(
+              new Map(
+                mapped.map((p) => [
+                  p.categoryId,
+                  { id: p.categoryId, name: p.categoryName },
+                ])
+              ).values()
+            ),
+          ];
+          setProducts(mapped);
+          setCategories(uniqueCats);
+        }
+        setIsApiConnected(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsLoggedIn(true);
+        setIsApiConnected(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLogout = () => {
+    localStorage.removeItem('pos_token');
+    localStorage.removeItem('pos_user');
+    setIsLoggedIn(false);
+    setIsApiConnected(false);
+    setProducts(MOCK_PRODUCTS);
+    setCategories(MOCK_CATEGORIES);
+  };
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return MOCK_PRODUCTS.filter((p) => {
+    return products.filter((p) => {
       const matchCat =
         selectedCategory === 'all' || p.categoryId === selectedCategory;
       const matchSearch =
@@ -52,7 +169,7 @@ export default function CashierPage() {
         p.sku.toLowerCase().includes(q);
       return matchCat && matchSearch;
     });
-  }, [searchQuery, selectedCategory]);
+  }, [products, searchQuery, selectedCategory]);
 
   const addToCart = (product: Product) => {
     if (product.stock <= 0) return;
@@ -114,14 +231,15 @@ export default function CashierPage() {
   const tax = 0;
   const total = Math.max(0, subtotal - discount + tax);
 
-  const handleConfirmPayment = (
+  const handleConfirmPayment = async (
     method: PaymentMethod,
     amountPaid: number,
     change: number
   ) => {
+    const orderNumber = `INV-${String(history.length + 1).padStart(4, '0')}`;
     const newOrder: OrderSummary = {
       id: `ord-${Date.now()}`,
-      orderNumber: `INV-${String(history.length + 1).padStart(4, '0')}`,
+      orderNumber,
       createdAt: new Date().toISOString(),
       orderType,
       customerName: customerName.trim() || undefined,
@@ -134,6 +252,37 @@ export default function CashierPage() {
       amountPaid,
       change,
     };
+
+    if (isApiConnected) {
+      try {
+        const storedUser = JSON.parse(
+          localStorage.getItem('pos_user') || '{}'
+        );
+        if (storedUser.company_id && storedUser.outlet_id) {
+          await apiFetch('/orders', {
+            method: 'POST',
+            body: JSON.stringify({
+              company_id: storedUser.company_id,
+              outlet_id: storedUser.outlet_id,
+              order_number: orderNumber,
+              subtotal,
+              discount_amount: discount,
+              tax_amount: tax,
+              grand_total: total,
+              payment_method: method === 'transfer' ? 'card' : method,
+              items: cart.map((i) => ({
+                product_id: i.product.id,
+                quantity: i.quantity,
+                price: i.product.price,
+                notes: i.note,
+              })),
+            }),
+          });
+        }
+      } catch {
+        // Tetap tampilkan struk lokal jika API gagal sementara
+      }
+    }
 
     setHistory((prev) => [newOrder, ...prev]);
     setShowPayment(false);
@@ -169,6 +318,26 @@ export default function CashierPage() {
             />
           </div>
 
+          <span
+            className={`hidden md:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+              isApiConnected
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-slate-100 text-slate-500'
+            }`}
+          >
+            {isApiConnected ? (
+              <>
+                <Wifi className="h-3.5 w-3.5" />
+                API Terhubung
+              </>
+            ) : (
+              <>
+                <WifiOff className="h-3.5 w-3.5" />
+                Mode Mock
+              </>
+            )}
+          </span>
+
           <button
             type="button"
             onClick={() => setShowHistory(true)}
@@ -182,6 +351,26 @@ export default function CashierPage() {
               </span>
             )}
           </button>
+
+          {isLoggedIn ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">Keluar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowLogin(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            >
+              <LogIn className="h-4 w-4" />
+              <span className="hidden sm:inline">Login</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -191,7 +380,7 @@ export default function CashierPage() {
         <main className="flex flex-1 flex-col overflow-hidden p-4 sm:p-5">
           {/* Categories */}
           <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
-            {MOCK_CATEGORIES.map((cat) => (
+            {categories.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
@@ -514,6 +703,17 @@ export default function CashierPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Login Modal */}
+      {showLogin && (
+        <LoginModal
+          onClose={() => setShowLogin(false)}
+          onSuccess={() => {
+            setShowLogin(false);
+            loadProductsFromApi();
+          }}
+        />
       )}
     </div>
   );
