@@ -78,7 +78,7 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
             )}
             {order.tax > 0 && (
               <div className="flex justify-between">
-                <span className="text-slate-500">Pajak</span>
+                <span className="text-slate-500">Biaya Aplikasi</span>
                 <span>{formatRupiah(order.tax)}</span>
               </div>
             )}

@@ -1,6 +1,6 @@
-# Zora POS (Zhisyahtu Order, Recipe, & Analytics)
+# Zora App (Zhisyahtu Order, Recipe, & Analytics)
 
-**Zora POS** adalah aplikasi frontend Point of Sale (kasir) modern berbasis Next.js yang dirancang **general** dan fleksibel untuk berbagai studi kasus bisnis, seperti **F&B / Restoran / Kafe** maupun **Retail / Toko / Minimarket**.
+**Zora App** adalah aplikasi frontend Point of Sale (kasir) modern berbasis Next.js yang dirancang **general** dan fleksibel untuk berbagai studi kasus bisnis, seperti **F&B / Restoran / Kafe** maupun **Retail / Toko / Minimarket**.
 
 Aplikasi ini berjalan langsung tanpa login sehingga kasir dapat langsung melayani transaksi, baik secara **Offline Mode** (dengan penyimpanan otomatis di `localStorage`) maupun terhubung ke backend API.
 
@@ -8,7 +8,7 @@ Aplikasi ini berjalan langsung tanpa login sehingga kasir dapat langsung melayan
 
 ## Tampilan Aplikasi
 
-![Tampilan Dashboard Zora POS](./public/screenshot-dashboard.png)
+![Tampilan Dashboard Zora App](./public/screenshot-dashboard.png)
 
 ---
 

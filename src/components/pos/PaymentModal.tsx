@@ -19,12 +19,13 @@ export function PaymentModal({ total, onClose, onConfirm }: PaymentModalProps) {
   const change = method === 'cash' ? Math.max(0, numericCash - total) : 0;
   const isValid = method !== 'cash' || numericCash >= total;
 
-  const quickAmounts = [
-    total,
-    Math.ceil(total / 10000) * 10000,
-    Math.ceil(total / 50000) * 50000,
-    100000,
-  ].filter((v, i, arr) => v >= total && arr.indexOf(v) === i);
+  const quickAmounts = [total, 10000, 20000, 50000, 100000].filter(
+    (v, i, arr) => arr.indexOf(v) === i
+  );
+
+  const formattedCashInput = cashInput
+    ? Number(cashInput).toLocaleString('id-ID')
+    : '';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,27 +76,25 @@ export function PaymentModal({ total, onClose, onConfirm }: PaymentModalProps) {
               </button>
               <button
                 type="button"
-                onClick={() => setMethod('qris')}
-                className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-medium transition ${
-                  method === 'qris'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
+                disabled
+                className="relative flex cursor-not-allowed flex-col items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-400 opacity-75 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-500"
               >
                 <QrCode className="h-5 w-5" />
-                QRIS
+                <span>QRIS</span>
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                  Coming Soon
+                </span>
               </button>
               <button
                 type="button"
-                onClick={() => setMethod('transfer')}
-                className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-medium transition ${
-                  method === 'transfer'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
+                disabled
+                className="relative flex cursor-not-allowed flex-col items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-400 opacity-75 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-500"
               >
                 <ArrowRightLeft className="h-5 w-5" />
-                Transfer
+                <span>Card / Transfer</span>
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                  Coming Soon
+                </span>
               </button>
             </div>
           </div>
@@ -106,14 +105,19 @@ export function PaymentModal({ total, onClose, onConfirm }: PaymentModalProps) {
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
                   Uang Diterima
                 </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={cashInput}
-                  onChange={(e) => setCashInput(e.target.value.replace(/\D/g, ''))}
-                  className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-base font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  placeholder="Masukkan nominal..."
-                />
+                <div className="relative flex items-center">
+                  <span className="pointer-events-none absolute left-4 text-base font-semibold text-slate-500">
+                    Rp
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formattedCashInput}
+                    onChange={(e) => setCashInput(e.target.value.replace(/\D/g, ''))}
+                    className="w-full rounded-xl border border-slate-300 py-2.5 pl-11 pr-4 text-base font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    placeholder="0"
+                  />
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
