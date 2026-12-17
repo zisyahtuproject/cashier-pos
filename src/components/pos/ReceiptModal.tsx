@@ -12,8 +12,8 @@ interface ReceiptModalProps {
 
 export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:static print:block print:bg-transparent print:p-0">
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl print:w-[58mm] print:max-w-[58mm] print:rounded-none print:border-0 print:shadow-none">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 print:hidden">
           <div className="flex items-center gap-2 text-emerald-600">
             <CheckCircle className="h-5 w-5" />
@@ -28,7 +28,7 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
           </button>
         </div>
 
-        <div className="p-6 text-sm text-slate-700 space-y-4">
+        <div className="space-y-4 p-6 text-sm text-slate-700 print:space-y-2 print:p-2 print:text-[11px] print:text-black">
           <div className="text-center border-b border-dashed border-slate-300 pb-4">
             <h3 className="text-base font-bold text-slate-900">{outletName}</h3>
             <p className="text-xs text-slate-500 mt-0.5">{order.orderNumber}</p>
