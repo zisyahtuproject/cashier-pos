@@ -40,4 +40,24 @@ body {
     background: #ffffff !important;
     color: #000000 !important;
   }
+
+  body * {
+    visibility: hidden;
+  }
+
+  #thermal-receipt,
+  #thermal-receipt * {
+    visibility: visible;
+  }
+
+  #thermal-receipt {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 58mm;
+    margin: 0;
+    padding: 2mm;
+    background: #ffffff;
+    color: #000000;
+  }
 }
