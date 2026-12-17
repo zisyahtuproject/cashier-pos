@@ -49,7 +49,7 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
             {order.items.map((item) => (
               <div key={item.product.id} className="flex justify-between gap-2">
                 <div>
-                  <p className="font-medium text-slate-900">
+                  <p className="font-medium text-slate-900 print:font-normal">
                     {item.product.name}
                   </p>
                   <p className="text-xs text-slate-500">
@@ -61,7 +61,7 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
                     </p>
                   )}
                 </div>
-                <span className="font-medium text-slate-900">
+                <span className="font-medium text-slate-900 print:font-normal">
                   {formatRupiah(item.product.price * item.quantity)}
                 </span>
               </div>
@@ -85,7 +85,7 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
                 <span>{formatRupiah(order.tax)}</span>
               </div>
             )}
-            <div className="flex justify-between text-sm font-bold text-slate-900 pt-1.5 border-t border-slate-100">
+            <div className="flex justify-between border-t border-slate-100 pt-1.5 text-sm font-bold text-slate-900 print:border-dashed print:border-black print:text-xs print:font-semibold">
               <span>Total</span>
               <span>{formatRupiah(order.total)}</span>
             </div>
