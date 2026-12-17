@@ -30,7 +30,7 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
 
         <div
           id="thermal-receipt"
-          className="space-y-4 p-6 text-sm text-slate-700 print:space-y-2 print:p-2 print:text-[11px] print:text-black"
+          className="space-y-4 p-6 text-sm text-slate-700 print:space-y-2 print:p-0 print:text-[11px] print:text-black"
         >
           <div className="text-center border-b border-dashed border-slate-300 pb-4">
             <h3 className="text-base font-bold text-slate-900">{outletName}</h3>

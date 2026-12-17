@@ -54,9 +54,11 @@ body {
     position: fixed;
     left: 0;
     top: 0;
-    width: 58mm;
+    width: 100%;
+    max-width: 58mm;
+    box-sizing: border-box;
     margin: 0;
-    padding: 2mm;
+    padding: 3mm 4mm;
     background: #ffffff;
     color: #000000;
   }
