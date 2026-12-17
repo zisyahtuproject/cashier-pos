@@ -1,70 +1,73 @@
-# Zora App (Zhisyahtu Order, Recipe, & Analytics)
+# Zora App (`cashier-pos`)
 
-**Zora App** adalah aplikasi frontend Point of Sale (kasir) modern berbasis Next.js yang dirancang **general** dan fleksibel untuk berbagai studi kasus bisnis, seperti **F&B / Restoran / Kafe** maupun **Retail / Toko / Minimarket**.
-
-Aplikasi ini berjalan langsung tanpa login sehingga kasir dapat langsung melayani transaksi, baik secara **Offline Mode** (dengan penyimpanan otomatis di `localStorage`) maupun terhubung ke backend API
+Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** yang terintegrasi penuh dengan **`api-pos`** (backend) dan **`auth`** (halaman login).
 
 ---
 
-## Tampilan Aplikasi
+## Arsitektur & Alur Autentikasi
 
-![Tampilan Dashboard Zora App](./public/screenshot-dashboard.png)
+- **Sesi Login**: Menggunakan cookie `httpOnly` (`pos_session`) yang diterbitkan oleh `api-pos` saat user login melalui aplikasi `auth`.
+- **Semua Request**: Mengirim `credentials: 'include'` ke `NEXT_PUBLIC_API_URL`.
+- **Redirect Otomatis**:
+  - `401 Unauthorized` → redirect ke `${NEXT_PUBLIC_AUTH_URL}?reason=SESSION_EXPIRED`.
+  - `403 SUBSCRIPTION_INACTIVE` → redirect ke `${NEXT_PUBLIC_AUTH_URL}?reason=<reason>`.
+- **CORS**: Origin `cashier-pos` (mis. `http://localhost:3000`) harus terdaftar di `CORS_ORIGIN` pada `.env` `api-pos`.
+
+---
+
+## Endpoint `api-pos` yang Digunakan
+
+| Endpoint | Method | Kegunaan di `cashier-pos` |
+| --- | --- | --- |
+| `/auth/rbac-menu` | `GET` | Cek sesi, ambil data `user`, `outlets[]` (`has_tables`, `has_order_methods`), dan `companies[].fee_rate`. |
+| `/auth/logout` | `POST` | Hapus cookie `pos_session` lalu redirect ke `auth`. |
+| `/orders/options` | `GET` | Ambil `order_methods`, `payment_methods`, dan `payment_statuses` (`PAY_PAID`). |
+| `/orders/catalog` | `GET` | Ambil daftar produk aktif per outlet (`unit_price`, `unit_discount`, `stock`, `product_categories`). |
+| `/restaurant-tables` | `GET` | Ambil daftar meja (hanya dipanggil bila `has_tables = true`). |
+| `/orders/preview` | `POST` | Hitung `subtotal`, `discount_amount`, `tax_amount`, `system_fee_amount`, dan `grand_total` dari server. |
+| `/orders` | `POST` | Buat order baru (wajib header `Idempotency-Key`, `payment_status = PAY_PAID`, `amount_paid` untuk tunai). |
+| `/orders` | `GET` | Riwayat transaksi per `outlet_id`, `date` (hari operasional 06.00–05.59), `tz`, `search`, `page`, `limit`. |
+| `/orders/{id}` | `GET` | Detail transaksi untuk cetak ulang struk thermal 58mm (termasuk `cashier_name`). |
 
 ---
 
 ## Fitur Utama
 
-- **Dual Mode Bisnis (F&B & Retail)**:
-  - **F&B / Resto**: Mendukung pemilihan nomor meja (`Table 1`–`Table 12` / `Take Away`), antrean pesanan dapur (`Cooking`, `On Delivery`, `Finished`), dan catatan per item.
-  - **Retail / Toko**: Tampilan transaksi langsung (_Direct_), pencarian cepat berbasis nama produk maupun kode **SKU/Barcode**.
-- **Keranjang & Pembayaran Lengkap**:
-  - **Hold Order**: Simpan pesanan sementara dan lanjutkan kapan saja.
-  - **Diskon Fleksibel**: Mendukung potongan nominal (`Rp`) maupun persentase (`%`).
-  - **Biaya Layanan & Pajak (PPN %)**: Dapat dikonfigurasi dari menu **Settings**.
-  - **Metode Pembayaran & Struk**: Mendukung Tunai (`Cash`), `QRIS`, dan `Transfer`, lengkap dengan cetak/pratinjau struk.
-- **Manajemen Operasional**:
-  - **Dashboard & Shift Kasir**: Pantau total pendapatan, jumlah pesanan, kas awal, dan estimasi kas tunai di laci saat buka/tutup shift.
-  - **Products, Categories, & Inventory**: Tambah produk, kategori, dan atur stok barang secara langsung.
-  - **Transactions & Statistics**: Riwayat transaksi dengan pencarian cepat, cetak ulang struk, dan ringkasan per metode pembayaran.
-- **Shortcut Keyboard**:
-  - `/` — Fokus ke kolom pencarian menu/SKU.
-  - `F2` — Buka modal pembayaran (_Create Order_).
-  - `Esc` — Tutup modal yang sedang terbuka.
+- **Server-Side Preload**: Sesi & katalog outlet dimuat langsung di server (`page.tsx`) saat halaman dibuka.
+- **Katalog & Keranjang**: Pencarian nama/SKU (shortcut `/`), filter kategori, catatan per item, dan stok real-time (`null` = stok tidak dilacak).
+- **Pembayaran Tunai & Struk Thermal 58mm**: Input nominal dengan format Rupiah, pilihan cepat pecahan uang Indonesia, dan cetak struk 58mm.
+- **Dark Mode**: Toggle tema terang/gelap yang tersimpan di `localStorage`.
 
 ---
 
 ## Cara Instalasi & Menjalankan
 
 ### Prasyarat
-
-- **Node.js** versi 18 atau lebih baru
-- **npm** (atau package manager lain seperti `pnpm` / `yarn`)
+- **Node.js** versi 18+
+- `api-pos` dan `auth` sudah berjalan
 
 ### Langkah-langkah
 
-1. **Masuk ke folder proyek**
-
+1. **Masuk ke folder proyek & install dependencies**
    ```bash
    cd cashier-pos
-   ```
-
-2. **Install dependencies**
-
-   ```bash
    npm install
    ```
 
-3. **Jalankan server development**
+2. **Konfigurasi Environment (`.env.local`)**
+   Salin dari `.env.example`:
+   ```env
+   NEXT_PUBLIC_API_URL=http://localhost:5001/api/v1
+   NEXT_PUBLIC_AUTH_URL=http://localhost:3200
+   ```
 
+3. **Jalankan server development**
    ```bash
    npm run dev
    ```
-
-4. **Buka di browser**
-   Akses aplikasi melalui [http://localhost:3000](http://localhost:3000).
+   Buka [http://localhost:3000](http://localhost:3000).
 
 ### Build untuk Production
-
 ```bash
 npm run build
 npm start

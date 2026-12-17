@@ -7,11 +7,19 @@ import { formatRupiah } from '@/data/mockProducts';
 
 interface PaymentModalProps {
   total: number;
+  isSubmitting?: boolean;
+  errorMessage?: string | null;
   onClose: () => void;
   onConfirm: (method: PaymentMethod, amountPaid: number, change: number) => void;
 }
 
-export function PaymentModal({ total, onClose, onConfirm }: PaymentModalProps) {
+export function PaymentModal({
+  total,
+  isSubmitting = false,
+  errorMessage,
+  onClose,
+  onConfirm,
+}: PaymentModalProps) {
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [cashInput, setCashInput] = useState<string>(String(total));
 
@@ -29,30 +37,39 @@ export function PaymentModal({ total, onClose, onConfirm }: PaymentModalProps) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isValid) return;
+    if (!isValid || isSubmitting) return;
     onConfirm(method, method === 'cash' ? numericCash : total, change);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">Pembayaran</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 dark:border-slate-800">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+            Pembayaran
+          </h2>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          <div className="rounded-xl bg-slate-50 p-4 text-center border border-slate-100">
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+        <form onSubmit={handleSubmit} className="space-y-5 p-6">
+          {errorMessage && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">
+              {errorMessage}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-center dark:border-slate-800 dark:bg-slate-800/60">
+            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Total Tagihan
             </p>
-            <p className="mt-1 text-3xl font-bold text-slate-900">
+            <p className="mt-1 text-3xl font-bold text-slate-900 dark:text-white">
               {formatRupiah(total)}
             </p>
           </div>
@@ -156,18 +173,19 @@ export function PaymentModal({ total, onClose, onConfirm }: PaymentModalProps) {
           <div className="flex gap-3 pt-2">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onClose}
-              className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={!isValid}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={!isValid || isSubmitting}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />
-              Selesaikan
+              {isSubmitting ? 'Memproses...' : 'Selesaikan'}
             </button>
           </div>
         </form>

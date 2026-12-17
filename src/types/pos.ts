@@ -1,6 +1,53 @@
-export type OrderType = 'dine-in' | 'takeaway' | 'direct';
+export type OrderMethodCode =
+  | 'ORDER_DIRECT'
+  | 'ORDER_DINE_IN'
+  | 'ORDER_TAKEAWAY';
 
 export type PaymentMethod = 'cash' | 'qris' | 'card';
+
+export interface LookupOption {
+  lookup_item_id: string;
+  lookup_string: string;
+  lookup_caption: string;
+}
+
+export interface CashierOutlet {
+  outlet_id: string;
+  outlet_name: string;
+  company_id: string;
+  has_tables: boolean;
+  has_order_methods: boolean;
+}
+
+export interface CashierCompany {
+  company_id?: string;
+  company_name?: string;
+  fee_rate: string | null;
+}
+
+export interface RbacMenuData {
+  user?: {
+    user_id?: string;
+    full_name?: string;
+    name?: string;
+    email?: string;
+  };
+  roles?: unknown[];
+  outlets?: CashierOutlet[];
+  companies?: CashierCompany[];
+}
+
+export interface OrderOptionsData {
+  order_methods: LookupOption[];
+  payment_methods: LookupOption[];
+  payment_statuses: LookupOption[];
+}
+
+export interface RestaurantTable {
+  table_id: string;
+  outlet_id?: string;
+  table_number: string;
+}
 
 export interface Category {
   id: string;
@@ -8,37 +55,57 @@ export interface Category {
 }
 
 export interface Product {
-  id: string;
-  sku: string; // maps to product_code
-  name: string; // maps to product_name
-  price: number;
-  stock: number;
-  categoryId: string; // maps to product_type
+  id: string; // product_id
+  sku: string; // product_code
+  name: string; // product_name
+  unitPrice?: number; // unit_price
+  unitDiscount?: number; // unit_discount
+  price: number; // unit_price - unit_discount
+  stock: number | null; // null = stok tidak dilacak
+  categoryId: string;
   categoryName: string;
   detail?: string;
-  isActive?: boolean;
-  image?: string;
 }
 
 export interface CartItem {
   product: Product;
   quantity: number;
-  note?: string; // maps to items[].notes
+  note?: string;
+}
+
+export interface OrderPreview {
+  subtotal: number;
+  discount_amount: number;
+  tax_amount: number;
+  system_fee_amount: number;
+  grand_total: number;
+}
+
+export interface ReceiptLineItem {
+  id: string;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+  subtotalPrice: number;
+  note?: string;
 }
 
 export interface OrderSummary {
   id: string;
-  orderNumber: string; // maps to order_number
+  orderNumber: string;
   createdAt: string;
-  orderType: OrderType;
-  tableId?: string; // maps to table_id
-  customerName?: string;
-  items: CartItem[];
+  outletName?: string;
+  cashierName?: string | null;
+  customerName?: string | null;
+  orderMethod?: string | null;
+  tableNumber?: string | null;
+  items: ReceiptLineItem[];
   subtotal: number;
-  discount: number; // maps to discount_amount
-  tax: number; // maps to tax_amount
-  total: number; // maps to grand_total
-  paymentMethod: PaymentMethod; // 'cash' | 'qris' | 'card'
+  discount: number;
+  tax: number;
+  systemFee: number;
+  total: number;
+  paymentMethod: string;
   amountPaid: number;
   change: number;
 }

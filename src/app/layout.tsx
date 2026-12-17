@@ -3,13 +3,19 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Zora App",
-  description: "Halaman pemesanan kasir generic",
+  description: "Zhisyahtu Order, Recipe, & Analytics",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html lang="id" className="h-full antialiased">
-      <body className="min-h-full flex flex-col font-sans">{children}</body>
+      <body className="flex h-full flex-col bg-white font-sans text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+        {children}
+      </body>
     </html>
   );
 }
