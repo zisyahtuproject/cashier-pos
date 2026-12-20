@@ -434,6 +434,7 @@ export function CashierWorkspace({
   const [historyList, setHistoryList] = useState<OrderSummary[]>([]);
   const [loadedHistoryKey, setLoadedHistoryKey] = useState<string>('');
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [completeError, setCompleteError] = useState<string | null>(null);
   const [historyDateFilter, setHistoryDateFilter] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
@@ -1000,7 +1001,14 @@ export function CashierWorkspace({
       );
       const mapped = mapServerOrderToSummary(detail, tables, paymentMethods);
       setShowHistory(false);
-      setActiveReceipt({ order: mapped, historyOrderId: ord.id });
+      // Hanya Order Paid yang ditandai Completed; Unpaid tidak memanggil /complete.
+      setActiveReceipt({
+        order: mapped,
+        historyOrderId:
+          paidStatusId && detail.payment_status === paidStatusId
+            ? ord.id
+            : null,
+      });
     } catch (err) {
       reportHistoryError(err, 'Gagal memuat detail struk.');
     } finally {
@@ -1017,8 +1025,13 @@ export function CashierWorkspace({
       method: 'POST',
     })
       .then(() => setLoadedHistoryKey(''))
-      .catch((err) => reportHistoryError(err, 'Gagal menyelesaikan pesanan.'));
-  }, [activeReceipt, reportHistoryError]);
+      .catch((err) => {
+        if (handleApiAuthFailure(err)) return;
+        setCompleteError(
+          err instanceof Error ? err.message : 'Gagal menyelesaikan pesanan.'
+        );
+      });
+  }, [activeReceipt, handleApiAuthFailure]);
 
   // Keyboard shortcuts
   const canOpenPayment =
@@ -2005,6 +2018,24 @@ export function CashierWorkspace({
           outletName={selectedOutlet?.outlet_name || BRAND_NAME}
           onClose={closeReceipt}
         />
+      )}
+
+      {completeError && (
+        <div
+          role="alert"
+          className="fixed left-1/2 top-4 z-[60] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-xl bg-rose-50 px-4 py-3 text-xs font-medium text-rose-600 shadow-lg dark:bg-rose-950 dark:text-rose-300"
+        >
+          <span className="flex-1">
+            Struk ditutup, tetapi pesanan gagal ditandai selesai: {completeError}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCompleteError(null)}
+            className="font-bold hover:underline"
+          >
+            Tutup
+          </button>
+        </div>
       )}
 
       {/* Offline Outbox Modal */}
