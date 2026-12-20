@@ -423,10 +423,10 @@ export function CashierWorkspace({
   const [idempotencyKey, setIdempotencyKey] = useState<string>('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [submitOrderError, setSubmitOrderError] = useState<string | null>(null);
-  // historyOrderId terisi hanya bila struk dibuka dari riwayat (tutup => tandai Completed).
+  // completeOnCloseId terisi hanya untuk struk riwayat yang ditandai Completed saat ditutup.
   const [activeReceipt, setActiveReceipt] = useState<{
     order: OrderSummary;
-    historyOrderId: string | null;
+    completeOnCloseId: string | null;
   } | null>(null);
 
   // Server History state
@@ -495,10 +495,11 @@ export function CashierWorkspace({
     return false;
   }, []);
 
-  const reportHistoryError = useCallback(
-    (err: unknown, fallback: string) => {
+  // 401/403 lewat handleApiAuthFailure; error lain ke setter pesan yang diberikan.
+  const reportApiError = useCallback(
+    (err: unknown, fallback: string, setError: (message: string) => void) => {
       if (handleApiAuthFailure(err)) return;
-      setHistoryError(err instanceof Error ? err.message : fallback);
+      setError(err instanceof Error ? err.message : fallback);
     },
     [handleApiAuthFailure]
   );
@@ -975,7 +976,7 @@ export function CashierWorkspace({
       })
       .catch((err) => {
         if (!active) return;
-        reportHistoryError(err, 'Gagal memuat riwayat pesanan.');
+        reportApiError(err, 'Gagal memuat riwayat pesanan.', setHistoryError);
       });
 
     return () => {
@@ -990,7 +991,7 @@ export function CashierWorkspace({
     historySearch,
     tables,
     paymentMethods,
-    reportHistoryError,
+    reportApiError,
   ]);
 
   const handleOpenHistoryReceipt = async (ord: OrderSummary) => {
@@ -1001,16 +1002,16 @@ export function CashierWorkspace({
       );
       const mapped = mapServerOrderToSummary(detail, tables, paymentMethods);
       setShowHistory(false);
-      // Hanya Order Paid yang ditandai Completed; Unpaid tidak memanggil /complete.
+      // Unpaid tidak memanggil /complete. Status Paid belum termuat: tetap kirim, server yang memutuskan.
       setActiveReceipt({
         order: mapped,
-        historyOrderId:
-          paidStatusId && detail.payment_status === paidStatusId
+        completeOnCloseId:
+          !paidStatusId || detail.payment_status === paidStatusId
             ? ord.id
             : null,
       });
     } catch (err) {
-      reportHistoryError(err, 'Gagal memuat detail struk.');
+      reportApiError(err, 'Gagal memuat detail struk.', setHistoryError);
     } finally {
       setLoadingReceiptId(null);
     }
@@ -1018,23 +1019,21 @@ export function CashierWorkspace({
 
   // Tutup struk (Selesai, X, Escape). Struk riwayat menandai Completed; server yang memutuskan.
   const closeReceipt = useCallback(() => {
-    const historyId = activeReceipt?.historyOrderId;
+    if (!activeReceipt) return;
+    const { order, completeOnCloseId } = activeReceipt;
     setActiveReceipt(null);
-    if (!historyId) return;
-    apiFetch(`/orders/${encodeURIComponent(historyId)}/complete`, {
+    if (!completeOnCloseId) return;
+    // Banner hanya hilang lewat tombol Tutup; Order lain yang berhasil tidak menghapusnya.
+    apiFetch(`/orders/${encodeURIComponent(completeOnCloseId)}/complete`, {
       method: 'POST',
     })
-      .then(() => {
-        setCompleteError(null);
-        setLoadedHistoryKey('');
-      })
-      .catch((err) => {
-        if (handleApiAuthFailure(err)) return;
-        setCompleteError(
-          err instanceof Error ? err.message : 'Gagal menyelesaikan pesanan.'
-        );
-      });
-  }, [activeReceipt, handleApiAuthFailure]);
+      .then(() => setLoadedHistoryKey(''))
+      .catch((err) =>
+        reportApiError(err, 'Gagal menyelesaikan pesanan.', (message) =>
+          setCompleteError(`Pesanan ${order.orderNumber} gagal ditandai selesai: ${message}`)
+        )
+      );
+  }, [activeReceipt, reportApiError]);
 
   // Keyboard shortcuts
   const canOpenPayment =
@@ -1218,7 +1217,7 @@ export function CashierWorkspace({
 
       const summary = mapServerOrderToSummary(created, tables, paymentMethods);
       setShowPayment(false);
-      setActiveReceipt({ order: summary, historyOrderId: null });
+      setActiveReceipt({ order: summary, completeOnCloseId: null });
       clearCart();
       reloadOutletResources();
     } catch (err) {
@@ -1280,7 +1279,7 @@ export function CashierWorkspace({
         };
 
         setShowPayment(false);
-        setActiveReceipt({ order: offlineSummary, historyOrderId: null });
+        setActiveReceipt({ order: offlineSummary, completeOnCloseId: null });
         clearCart();
         return;
       }
@@ -2029,7 +2028,7 @@ export function CashierWorkspace({
           className="fixed left-1/2 top-4 z-[60] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-xl bg-rose-50 px-4 py-3 text-xs font-medium text-rose-600 shadow-lg dark:bg-rose-950 dark:text-rose-300"
         >
           <span className="flex-1">
-            Struk ditutup, tetapi pesanan gagal ditandai selesai: {completeError}
+            Struk ditutup. {completeError}
           </span>
           <button
             type="button"
