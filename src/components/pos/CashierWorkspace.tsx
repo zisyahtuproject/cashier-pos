@@ -452,6 +452,7 @@ export function CashierWorkspace({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const previewSeqRef = useRef(0);
+  const historyReceiptIdRef = useRef<string | null>(null);
 
   const selectedOutlet = useMemo(
     () => outlets.find((o) => o.outlet_id === selectedOutletId) || null,
@@ -991,6 +992,7 @@ export function CashierWorkspace({
       );
       const mapped = mapServerOrderToSummary(detail, tables, paymentMethods);
       setShowHistory(false);
+      historyReceiptIdRef.current = ord.id;
       setActiveReceipt(mapped);
     } catch (err) {
       if (handleApiAuthFailure(err)) return;
@@ -1001,6 +1003,24 @@ export function CashierWorkspace({
       setLoadingReceiptId(null);
     }
   };
+
+  // Tutup struk (Selesai, X, Escape). Struk riwayat menandai Completed; server yang memutuskan.
+  const closeReceipt = useCallback(() => {
+    const historyId = historyReceiptIdRef.current;
+    historyReceiptIdRef.current = null;
+    setActiveReceipt(null);
+    if (!historyId) return;
+    apiFetch(`/orders/${encodeURIComponent(historyId)}/complete`, {
+      method: 'POST',
+    })
+      .then(() => setLoadedHistoryKey(''))
+      .catch((err) => {
+        if (handleApiAuthFailure(err)) return;
+        setHistoryError(
+          err instanceof Error ? err.message : 'Gagal menyelesaikan pesanan.'
+        );
+      });
+  }, [handleApiAuthFailure]);
 
   // Keyboard shortcuts
   const canOpenPayment =
@@ -1030,12 +1050,18 @@ export function CashierWorkspace({
       } else if (e.key === 'Escape' && !submittingOrder) {
         setShowPayment(false);
         setShowHistory(false);
-        setActiveReceipt(null);
+        closeReceipt();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canOpenPayment, showPayment, submittingOrder, openPaymentModal]);
+  }, [
+    canOpenPayment,
+    showPayment,
+    submittingOrder,
+    openPaymentModal,
+    closeReceipt,
+  ]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1155,6 +1181,7 @@ export function CashierWorkspace({
         : {}),
       payment_method: paymentMethod,
       payment_status: paidStatusId,
+      completed: true,
       ...(paymentMethod === 'cash' ? { amount_paid: amountPaid } : {}),
       ...(customerName.trim()
         ? { customer_name: customerName.trim().slice(0, 100) }
@@ -1978,7 +2005,7 @@ export function CashierWorkspace({
         <ReceiptModal
           order={activeReceipt}
           outletName={selectedOutlet?.outlet_name || BRAND_NAME}
-          onClose={() => setActiveReceipt(null)}
+          onClose={closeReceipt}
         />
       )}
 
