@@ -423,13 +423,18 @@ export function CashierWorkspace({
   const [idempotencyKey, setIdempotencyKey] = useState<string>('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [submitOrderError, setSubmitOrderError] = useState<string | null>(null);
-  const [activeReceipt, setActiveReceipt] = useState<OrderSummary | null>(null);
+  // completeOnCloseId terisi hanya untuk struk riwayat yang ditandai Completed saat ditutup.
+  const [activeReceipt, setActiveReceipt] = useState<{
+    order: OrderSummary;
+    completeOnCloseId: string | null;
+  } | null>(null);
 
   // Server History state
   const [showHistory, setShowHistory] = useState(false);
   const [historyList, setHistoryList] = useState<OrderSummary[]>([]);
   const [loadedHistoryKey, setLoadedHistoryKey] = useState<string>('');
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [completeError, setCompleteError] = useState<string | null>(null);
   const [historyDateFilter, setHistoryDateFilter] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
@@ -489,6 +494,15 @@ export function CashierWorkspace({
     }
     return false;
   }, []);
+
+  // 401/403 lewat handleApiAuthFailure; error lain ke setter pesan yang diberikan.
+  const reportApiError = useCallback(
+    (err: unknown, fallback: string, setError: (message: string) => void) => {
+      if (handleApiAuthFailure(err)) return;
+      setError(err instanceof Error ? err.message : fallback);
+    },
+    [handleApiAuthFailure]
+  );
 
   // Sync theme class to DOM
   useEffect(() => {
@@ -962,10 +976,7 @@ export function CashierWorkspace({
       })
       .catch((err) => {
         if (!active) return;
-        if (handleApiAuthFailure(err)) return;
-        setHistoryError(
-          err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan.'
-        );
+        reportApiError(err, 'Gagal memuat riwayat pesanan.', setHistoryError);
       });
 
     return () => {
@@ -980,7 +991,7 @@ export function CashierWorkspace({
     historySearch,
     tables,
     paymentMethods,
-    handleApiAuthFailure,
+    reportApiError,
   ]);
 
   const handleOpenHistoryReceipt = async (ord: OrderSummary) => {
@@ -991,16 +1002,38 @@ export function CashierWorkspace({
       );
       const mapped = mapServerOrderToSummary(detail, tables, paymentMethods);
       setShowHistory(false);
-      setActiveReceipt(mapped);
+      // Unpaid tidak memanggil /complete. Status Paid belum termuat: tetap kirim, server yang memutuskan.
+      setActiveReceipt({
+        order: mapped,
+        completeOnCloseId:
+          !paidStatusId || detail.payment_status === paidStatusId
+            ? ord.id
+            : null,
+      });
     } catch (err) {
-      if (handleApiAuthFailure(err)) return;
-      setHistoryError(
-        err instanceof Error ? err.message : 'Gagal memuat detail struk.'
-      );
+      reportApiError(err, 'Gagal memuat detail struk.', setHistoryError);
     } finally {
       setLoadingReceiptId(null);
     }
   };
+
+  // Tutup struk (Selesai, X, Escape). Struk riwayat menandai Completed; server yang memutuskan.
+  const closeReceipt = useCallback(() => {
+    if (!activeReceipt) return;
+    const { order, completeOnCloseId } = activeReceipt;
+    setActiveReceipt(null);
+    if (!completeOnCloseId) return;
+    // Banner hanya hilang lewat tombol Tutup; Order lain yang berhasil tidak menghapusnya.
+    apiFetch(`/orders/${encodeURIComponent(completeOnCloseId)}/complete`, {
+      method: 'POST',
+    })
+      .then(() => setLoadedHistoryKey(''))
+      .catch((err) =>
+        reportApiError(err, 'Gagal menyelesaikan pesanan.', (message) =>
+          setCompleteError(`Pesanan ${order.orderNumber} gagal ditandai selesai: ${message}`)
+        )
+      );
+  }, [activeReceipt, reportApiError]);
 
   // Keyboard shortcuts
   const canOpenPayment =
@@ -1030,12 +1063,18 @@ export function CashierWorkspace({
       } else if (e.key === 'Escape' && !submittingOrder) {
         setShowPayment(false);
         setShowHistory(false);
-        setActiveReceipt(null);
+        closeReceipt();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canOpenPayment, showPayment, submittingOrder, openPaymentModal]);
+  }, [
+    canOpenPayment,
+    showPayment,
+    submittingOrder,
+    openPaymentModal,
+    closeReceipt,
+  ]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1155,6 +1194,7 @@ export function CashierWorkspace({
         : {}),
       payment_method: paymentMethod,
       payment_status: paidStatusId,
+      completed: true,
       ...(paymentMethod === 'cash' ? { amount_paid: amountPaid } : {}),
       ...(customerName.trim()
         ? { customer_name: customerName.trim().slice(0, 100) }
@@ -1177,7 +1217,7 @@ export function CashierWorkspace({
 
       const summary = mapServerOrderToSummary(created, tables, paymentMethods);
       setShowPayment(false);
-      setActiveReceipt(summary);
+      setActiveReceipt({ order: summary, completeOnCloseId: null });
       clearCart();
       reloadOutletResources();
     } catch (err) {
@@ -1239,7 +1279,7 @@ export function CashierWorkspace({
         };
 
         setShowPayment(false);
-        setActiveReceipt(offlineSummary);
+        setActiveReceipt({ order: offlineSummary, completeOnCloseId: null });
         clearCart();
         return;
       }
@@ -1976,10 +2016,28 @@ export function CashierWorkspace({
 
       {activeReceipt && (
         <ReceiptModal
-          order={activeReceipt}
+          order={activeReceipt.order}
           outletName={selectedOutlet?.outlet_name || BRAND_NAME}
-          onClose={() => setActiveReceipt(null)}
+          onClose={closeReceipt}
         />
+      )}
+
+      {completeError && (
+        <div
+          role="alert"
+          className="fixed left-1/2 top-4 z-[60] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-xl bg-rose-50 px-4 py-3 text-xs font-medium text-rose-600 shadow-lg dark:bg-rose-950 dark:text-rose-300"
+        >
+          <span className="flex-1">
+            Struk ditutup. {completeError}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCompleteError(null)}
+            className="font-bold hover:underline"
+          >
+            Tutup
+          </button>
+        </div>
       )}
 
       {/* Offline Outbox Modal */}
