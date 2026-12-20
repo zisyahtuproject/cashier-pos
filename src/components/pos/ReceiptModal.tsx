@@ -41,6 +41,11 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 print:text-black">
               {order.orderNumber}
             </p>
+            {order.isOfflinePending && (
+              <p className="my-2 inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800 print:my-1 print:bg-transparent print:text-black">
+                Belum tersinkron
+              </p>
+            )}
             <p className="text-xs text-slate-500 dark:text-slate-400 print:text-black">
               {new Date(order.createdAt).toLocaleString('id-ID')}
             </p>

@@ -108,4 +108,5 @@ export interface OrderSummary {
   paymentMethod: string;
   amountPaid: number;
   change: number;
+  isOfflinePending?: boolean;
 }

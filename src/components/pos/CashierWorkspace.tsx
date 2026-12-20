@@ -25,6 +25,7 @@ import {
   LogOut,
   RefreshCw,
   AlertCircle,
+  CloudOff,
 } from 'lucide-react';
 import { formatRupiah } from '@/data/mockProducts';
 import {
@@ -52,6 +53,17 @@ import {
   logoutToAuth,
   redirectToAuth,
 } from '@/lib/api';
+import {
+  OutboxOrder,
+  deleteOutboxOrder,
+  getOutboxOrders,
+  getOutletCache,
+  getSessionCache,
+  saveOutboxOrder,
+  saveOutletCache,
+  saveSessionCache,
+} from '@/lib/offlineDb';
+import { calculateOfflinePreview } from '@/lib/offlinePricing';
 
 const BRAND_NAME = 'Zora App';
 const EMPTY_PREVIEW: OrderPreview = {
@@ -433,6 +445,10 @@ export function CashierWorkspace({
     getThemeServerSnapshot
   );
   const [sessionReloadToken, setSessionReloadToken] = useState(0);
+  const [outboxOrders, setOutboxOrders] = useState<OutboxOrder[]>([]);
+  const [showOutbox, setShowOutbox] = useState(false);
+  const [syncingOutbox, setSyncingOutbox] = useState(false);
+  const [isOfflinePreview, setIsOfflinePreview] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const previewSeqRef = useRef(0);
@@ -489,6 +505,89 @@ export function CashierWorkspace({
     themeListeners.forEach((cb) => cb());
   };
 
+  // Save preloaded session & outlet snapshot to IndexedDB for offline fallback
+  useEffect(() => {
+    if (!initialBoot?.rbac) return;
+    void saveSessionCache(initialBoot.rbac).catch(() => {});
+    if (initialBoot.preloadedOutlet) {
+      const mapped = mapRawCatalog(initialBoot.preloadedOutlet.rawCatalog);
+      void saveOutletCache({
+        outletId: initialBoot.preloadedOutlet.outletId,
+        products: mapped.products,
+        categories: mapped.categories,
+        options: initialBoot.preloadedOutlet.options,
+        tables: initialBoot.preloadedOutlet.tables,
+      }).catch(() => {});
+    }
+  }, [initialBoot]);
+
+  // Load outbox orders on mount
+  useEffect(() => {
+    void getOutboxOrders()
+      .then((list) => setOutboxOrders(list))
+      .catch(() => {});
+  }, []);
+
+  const syncOutbox = useCallback(async () => {
+    if (syncingOutbox) return;
+    setSyncingOutbox(true);
+    try {
+      const current = await getOutboxOrders();
+      const pending = current.filter(
+        (o) => o.status === 'pending' || o.status === 'failed'
+      );
+      if (pending.length === 0) {
+        setOutboxOrders(current);
+        return;
+      }
+
+      for (const item of pending) {
+        try {
+          await apiFetch('/orders', {
+            method: 'POST',
+            headers: { 'Idempotency-Key': item.idempotencyKey },
+            body: JSON.stringify(item.payload),
+          });
+          await deleteOutboxOrder(item.idempotencyKey);
+        } catch (err) {
+          if (handleApiAuthFailure(err)) return;
+          const isClientErr =
+            err instanceof ApiError && err.status >= 400 && err.status < 500;
+          await saveOutboxOrder({
+            ...item,
+            status: isClientErr ? 'failed' : 'pending',
+            errorMessage: isClientErr
+              ? err.message
+              : undefined,
+            attempts: item.attempts + 1,
+          });
+        }
+      }
+
+      const refreshed = await getOutboxOrders();
+      setOutboxOrders(refreshed);
+    } finally {
+      setSyncingOutbox(false);
+    }
+  }, [syncingOutbox, handleApiAuthFailure]);
+
+  // Auto-sync on window 'online' event and every 30s when there are pending items
+  useEffect(() => {
+    const onOnline = () => {
+      void syncOutbox();
+    };
+    window.addEventListener('online', onOnline);
+    const interval = setInterval(() => {
+      if (navigator.onLine && outboxOrders.some((o) => o.status === 'pending')) {
+        void syncOutbox();
+      }
+    }, 5000);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      clearInterval(interval);
+    };
+  }, [outboxOrders, syncOutbox]);
+
   // 1. Check session & outlets via GET /auth/rbac-menu (only when not server-preloaded or on manual retry)
   const retryInitializeSession = () => {
     setBootLoading(true);
@@ -513,6 +612,7 @@ export function CashierWorkspace({
         setCashierUserName(
           rbac.user?.full_name || rbac.user?.name || rbac.user?.email || ''
         );
+        void saveSessionCache(rbac).catch(() => {});
 
         if (userOutlets.length === 1) {
           setSelectedOutletId(userOutlets[0].outlet_id);
@@ -531,9 +631,45 @@ export function CashierWorkspace({
           }
         }
       })
-      .catch((err) => {
+      .catch(async (err) => {
         if (!active) return;
         if (handleApiAuthFailure(err)) return;
+        if (!(err instanceof ApiError)) {
+          const cached = await getSessionCache().catch(() => null);
+          if (cached?.rbac && active) {
+            const userOutlets = Array.isArray(cached.rbac.outlets)
+              ? cached.rbac.outlets
+              : [];
+            const userCompanies = Array.isArray(cached.rbac.companies)
+              ? cached.rbac.companies
+              : [];
+            setOutlets(userOutlets);
+            setCompanies(userCompanies);
+            setCashierUserName(
+              cached.rbac.user?.full_name ||
+                cached.rbac.user?.name ||
+                cached.rbac.user?.email ||
+                ''
+            );
+            if (userOutlets.length === 1) {
+              setSelectedOutletId(userOutlets[0].outlet_id);
+              setShowOutletPicker(false);
+            } else if (userOutlets.length > 1) {
+              const savedId =
+                typeof window !== 'undefined'
+                  ? sessionStorage.getItem('zora_outlet_id')
+                  : null;
+              const matched = userOutlets.find((o) => o.outlet_id === savedId);
+              if (matched) {
+                setSelectedOutletId(matched.outlet_id);
+                setShowOutletPicker(false);
+              } else {
+                setShowOutletPicker(true);
+              }
+            }
+            return;
+          }
+        }
         setBootError(
           err instanceof Error
             ? err.message
@@ -637,10 +773,54 @@ export function CashierWorkspace({
         setTables(scopedTables);
         setCatalogError(null);
         setLoadedOutletId(outletLoadKey);
+        void saveOutletCache({
+          outletId: selectedOutlet.outlet_id,
+          products: mapped.products,
+          categories: mapped.categories,
+          options: {
+            order_methods: oMethods,
+            payment_methods: pMethods,
+            payment_statuses: pStatuses,
+          },
+          tables: scopedTables,
+        }).catch(() => {});
       })
-      .catch((err) => {
+      .catch(async (err) => {
         if (!active) return;
         if (handleApiAuthFailure(err)) return;
+        if (!(err instanceof ApiError)) {
+          const cached = await getOutletCache(selectedOutlet.outlet_id).catch(
+            () => null
+          );
+          if (cached?.catalog && active) {
+            setProducts(cached.catalog.products);
+            setCategories(cached.catalog.categories);
+            if (cached.options?.options) {
+              const opts = cached.options.options;
+              setOrderMethods(opts.order_methods || []);
+              setPaymentMethods(opts.payment_methods || []);
+              const paidLookup = opts.payment_statuses?.find(
+                (s) => s.lookup_string === 'PAY_PAID'
+              );
+              setPaidStatusId(paidLookup?.lookup_item_id || '');
+              if (
+                selectedOutlet.has_order_methods &&
+                opts.order_methods?.length > 0
+              ) {
+                const directOpt = opts.order_methods.find(
+                  (m) => m.lookup_string === 'ORDER_DIRECT'
+                );
+                setOrderMethod((directOpt || opts.order_methods[0]).lookup_string);
+              }
+            }
+            if (cached.tables?.tables) {
+              setTables(cached.tables.tables);
+            }
+            setCatalogError(null);
+            setLoadedOutletId(outletLoadKey);
+            return;
+          }
+        }
         setCatalogError(
           err instanceof Error ? err.message : 'Gagal memuat katalog outlet.'
         );
@@ -703,13 +883,25 @@ export function CashierWorkspace({
           grand_total: Number(res.grand_total ?? 0),
         });
         setPreviewError(null);
+        setIsOfflinePreview(false);
         setPreviewedKey(currentPreviewKey);
       } catch (err) {
         if (seq !== previewSeqRef.current) return;
         if (handleApiAuthFailure(err)) return;
-        setPreviewError(
-          err instanceof Error ? err.message : 'Gagal menghitung total pesanan.'
-        );
+        const isNetworkError = !(err instanceof ApiError);
+        if (isNetworkError) {
+          const local = calculateOfflinePreview(cart, activeCompany?.fee_rate);
+          setPreviewData(local);
+          setPreviewError(null);
+          setIsOfflinePreview(true);
+          setPreviewedKey(currentPreviewKey);
+        } else {
+          setPreviewError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal menghitung total pesanan.'
+          );
+        }
       }
     }, 180);
 
@@ -953,28 +1145,28 @@ export function CashierWorkspace({
     const activeKey = idempotencyKey || generateIdempotencyKey();
     if (!idempotencyKey) setIdempotencyKey(activeKey);
 
-    try {
-      const payload: Record<string, unknown> = {
-        ...(outletParam ? { outlet_id: outletParam } : {}),
-        ...(canUseOrderMethods && orderMethod
-          ? { order_method: orderMethod }
-          : {}),
-        ...(canUseTables && selectedTableId
-          ? { table_id: selectedTableId }
-          : {}),
-        payment_method: paymentMethod,
-        payment_status: paidStatusId,
-        ...(paymentMethod === 'cash' ? { amount_paid: amountPaid } : {}),
-        ...(customerName.trim()
-          ? { customer_name: customerName.trim().slice(0, 100) }
-          : {}),
-        items: cart.map((c) => ({
-          product_id: c.product.id,
-          quantity: c.quantity,
-          ...(c.note?.trim() ? { notes: c.note.trim() } : {}),
-        })),
-      };
+    const payload: Record<string, unknown> = {
+      ...(outletParam ? { outlet_id: outletParam } : {}),
+      ...(canUseOrderMethods && orderMethod
+        ? { order_method: orderMethod }
+        : {}),
+      ...(canUseTables && selectedTableId
+        ? { table_id: selectedTableId }
+        : {}),
+      payment_method: paymentMethod,
+      payment_status: paidStatusId,
+      ...(paymentMethod === 'cash' ? { amount_paid: amountPaid } : {}),
+      ...(customerName.trim()
+        ? { customer_name: customerName.trim().slice(0, 100) }
+        : {}),
+      items: cart.map((c) => ({
+        product_id: c.product.id,
+        quantity: c.quantity,
+        ...(c.note?.trim() ? { notes: c.note.trim() } : {}),
+      })),
+    };
 
+    try {
       const created = await apiFetch<Record<string, unknown>>('/orders', {
         method: 'POST',
         headers: {
@@ -990,6 +1182,68 @@ export function CashierWorkspace({
       reloadOutletResources();
     } catch (err) {
       if (handleApiAuthFailure(err)) return;
+      const isNetworkError = !(err instanceof ApiError);
+      if (isNetworkError && paymentMethod === 'cash') {
+        const now = new Date();
+        const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+        const seqPart = String(outboxOrders.length + 1).padStart(4, '0');
+        const tempOrderNumber = `OFF-${datePart}-${seqPart}`;
+
+        const outboxItem: OutboxOrder = {
+          idempotencyKey: activeKey,
+          tempOrderNumber,
+          outletId: selectedOutlet.outlet_id,
+          payload,
+          clientCreatedAt: now.toISOString(),
+          status: 'pending',
+          attempts: 0,
+        };
+        await saveOutboxOrder(outboxItem).catch(() => {});
+        const updatedOutbox = await getOutboxOrders().catch(() => [outboxItem]);
+        setOutboxOrders(updatedOutbox);
+
+        const localPreview = calculateOfflinePreview(
+          cart,
+          activeCompany?.fee_rate
+        );
+        const offlineSummary: OrderSummary = {
+          id: activeKey,
+          orderNumber: tempOrderNumber,
+          createdAt: now.toISOString(),
+          outletName: selectedOutlet.outlet_name,
+          cashierName: cashierUserName || null,
+          customerName: customerName.trim() || null,
+          orderMethod: canUseOrderMethods ? orderMethod : null,
+          tableNumber:
+            canUseTables && selectedTableId
+              ? tables.find((t) => t.table_id === selectedTableId)
+                  ?.table_number || null
+              : null,
+          items: cart.map((c) => ({
+            id: c.product.id,
+            name: c.product.name,
+            unitPrice: c.product.price,
+            quantity: c.quantity,
+            subtotalPrice: c.product.price * c.quantity,
+            note: c.note,
+          })),
+          subtotal: localPreview.subtotal,
+          discount: localPreview.discount_amount,
+          tax: localPreview.tax_amount,
+          systemFee: localPreview.system_fee_amount,
+          total: localPreview.grand_total,
+          paymentMethod: 'Tunai',
+          amountPaid,
+          change: Math.max(0, amountPaid - localPreview.grand_total),
+          isOfflinePending: true,
+        };
+
+        setShowPayment(false);
+        setActiveReceipt(offlineSummary);
+        clearCart();
+        return;
+      }
+
       if (err instanceof ApiError && err.status === 400) {
         setIdempotencyKey(generateIdempotencyKey());
       }
@@ -1111,6 +1365,18 @@ export function CashierWorkspace({
         </div>
 
         <div className="flex items-center gap-2">
+          {outboxOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowOutbox(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+              title="Antrean transaksi offline"
+            >
+              <CloudOff className="h-4 w-4" />
+              <span>{outboxOrders.length}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={toggleDarkMode}
@@ -1453,6 +1719,11 @@ export function CashierWorkspace({
           </div>
 
           <div className="border-t border-slate-100 px-5 py-4 dark:border-slate-800">
+            {isOfflinePreview && cart.length > 0 && (
+              <p className="mb-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                Mode Offline — estimasi dihitung di perangkat
+              </p>
+            )}
             {previewError && (
               <p className="mb-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-600 dark:bg-rose-950/40 dark:text-rose-300">
                 {previewError}
@@ -1484,7 +1755,11 @@ export function CashierWorkspace({
               )}
               {(preview.system_fee_amount > 0 || activeCompany?.fee_rate) && (
                 <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                  <span>{formatFeeRateLabel(activeCompany?.fee_rate)}</span>
+                  <span>
+                    {isOfflinePreview
+                      ? 'Biaya Aplikasi (1%)'
+                      : formatFeeRateLabel(activeCompany?.fee_rate)}
+                  </span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {formatRupiah(preview.system_fee_amount)}
                   </span>
@@ -1705,6 +1980,84 @@ export function CashierWorkspace({
           outletName={selectedOutlet?.outlet_name || BRAND_NAME}
           onClose={() => setActiveReceipt(null)}
         />
+      )}
+
+      {/* Offline Outbox Modal */}
+      {showOutbox && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Antrean Transaksi Offline
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Otomatis dikirim ke server saat koneksi kembali
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOutbox(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+              {outboxOrders.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-400">
+                  Semua transaksi sudah tersinkron
+                </p>
+              ) : (
+                outboxOrders.map((item) => (
+                  <div
+                    key={item.idempotencyKey}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                          {item.tempOrderNumber}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {new Date(item.clientCreatedAt).toLocaleString('id-ID')}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          item.status === 'failed'
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {item.status === 'failed' ? 'Gagal Sinkron' : 'Menunggu'}
+                      </span>
+                    </div>
+                    {item.status === 'failed' && item.errorMessage && (
+                      <p className="mt-1.5 text-[11px] text-rose-600 dark:text-rose-400">
+                        {item.errorMessage}
+                      </p>
+                    )}
+                    <div className="mt-2.5 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteOutboxOrder(item.idempotencyKey);
+                          const refreshed = await getOutboxOrders();
+                          setOutboxOrders(refreshed);
+                        }}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-400"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

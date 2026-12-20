@@ -17,17 +17,17 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
 
 ## Endpoint `api-pos` yang Digunakan
 
-| Endpoint | Method | Kegunaan di `cashier-pos` |
-| --- | --- | --- |
-| `/auth/rbac-menu` | `GET` | Cek sesi, ambil data `user`, `outlets[]` (`has_tables`, `has_order_methods`), dan `companies[].fee_rate`. |
-| `/auth/logout` | `POST` | Hapus cookie `pos_session` lalu redirect ke `auth`. |
-| `/orders/options` | `GET` | Ambil `order_methods`, `payment_methods`, dan `payment_statuses` (`PAY_PAID`). |
-| `/orders/catalog` | `GET` | Ambil daftar produk aktif per outlet (`unit_price`, `unit_discount`, `stock`, `product_categories`). |
-| `/restaurant-tables` | `GET` | Ambil daftar meja (hanya dipanggil bila `has_tables = true`). |
-| `/orders/preview` | `POST` | Hitung `subtotal`, `discount_amount`, `tax_amount`, `system_fee_amount`, dan `grand_total` dari server. |
-| `/orders` | `POST` | Buat order baru (wajib header `Idempotency-Key`, `payment_status = PAY_PAID`, `amount_paid` untuk tunai). |
-| `/orders` | `GET` | Riwayat transaksi per `outlet_id`, `date` (hari operasional 06.00–05.59), `tz`, `search`, `page`, `limit`. |
-| `/orders/{id}` | `GET` | Detail transaksi untuk cetak ulang struk thermal 58mm (termasuk `cashier_name`). |
+| Endpoint             | Method | Kegunaan di `cashier-pos`                                                                                  |
+| -------------------- | ------ | ---------------------------------------------------------------------------------------------------------- |
+| `/auth/rbac-menu`    | `GET`  | Cek sesi, ambil data `user`, `outlets[]` (`has_tables`, `has_order_methods`), dan `companies[].fee_rate`.  |
+| `/auth/logout`       | `POST` | Hapus cookie `pos_session` lalu redirect ke `auth`.                                                        |
+| `/orders/options`    | `GET`  | Ambil `order_methods`, `payment_methods`, dan `payment_statuses` (`PAY_PAID`).                             |
+| `/orders/catalog`    | `GET`  | Ambil daftar produk aktif per outlet (`unit_price`, `unit_discount`, `stock`, `product_categories`).       |
+| `/restaurant-tables` | `GET`  | Ambil daftar meja (hanya dipanggil bila `has_tables = true`).                                              |
+| `/orders/preview`    | `POST` | Hitung `subtotal`, `discount_amount`, `tax_amount`, `system_fee_amount`, dan `grand_total` dari server.    |
+| `/orders`            | `POST` | Buat order baru (wajib header `Idempotency-Key`, `payment_status = PAY_PAID`, `amount_paid` untuk tunai).  |
+| `/orders`            | `GET`  | Riwayat transaksi per `outlet_id`, `date` (hari operasional 06.00–05.59), `tz`, `search`, `page`, `limit`. |
+| `/orders/{id}`       | `GET`  | Detail transaksi untuk cetak ulang struk thermal 58mm (termasuk `cashier_name`).                           |
 
 ---
 
@@ -43,12 +43,14 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
 ## Cara Instalasi & Menjalankan
 
 ### Prasyarat
+
 - **Node.js** versi 18+
 - `api-pos` dan `auth` sudah berjalan
 
 ### Langkah-langkah
 
 1. **Masuk ke folder proyek & install dependencies**
+
    ```bash
    cd cashier-pos
    npm install
@@ -56,6 +58,7 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
 
 2. **Konfigurasi Environment (`.env.local`)**
    Salin dari `.env.example`:
+
    ```env
    NEXT_PUBLIC_API_URL=http://localhost:5001/api/v1
    NEXT_PUBLIC_AUTH_URL=http://localhost:3200
@@ -68,6 +71,7 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
    Buka [http://localhost:3000](http://localhost:3000).
 
 ### Build untuk Production
+
 ```bash
 npm run build
 npm start

@@ -75,7 +75,7 @@ export function PaymentModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
+            <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
               Metode Pembayaran
             </label>
             <div className="grid grid-cols-3 gap-2.5">
@@ -84,8 +84,8 @@ export function PaymentModal({
                 onClick={() => setMethod('cash')}
                 className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-medium transition ${
                   method === 'cash'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
                 <Banknote className="h-5 w-5" />
@@ -119,11 +119,11 @@ export function PaymentModal({
           {method === 'cash' && (
             <div className="space-y-3">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                <label className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
                   Uang Diterima
                 </label>
                 <div className="relative flex items-center">
-                  <span className="pointer-events-none absolute left-4 text-base font-semibold text-slate-500">
+                  <span className="pointer-events-none absolute left-4 text-base font-semibold text-slate-500 dark:text-slate-400">
                     Rp
                   </span>
                   <input
@@ -131,7 +131,7 @@ export function PaymentModal({
                     inputMode="numeric"
                     value={formattedCashInput}
                     onChange={(e) => setCashInput(e.target.value.replace(/\D/g, ''))}
-                    className="w-full rounded-xl border border-slate-300 py-2.5 pl-11 pr-4 text-base font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-11 pr-4 text-base font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                     placeholder="0"
                   />
                 </div>
@@ -143,16 +143,18 @@ export function PaymentModal({
                     key={amt}
                     type="button"
                     onClick={() => setCashInput(String(amt))}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     {amt === total ? 'Uang Pas' : formatRupiah(amt)}
                   </button>
                 ))}
               </div>
 
-              <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3 border border-emerald-100">
-                <span className="text-sm font-medium text-emerald-800">Kembalian</span>
-                <span className="text-lg font-bold text-emerald-700">
+              <div className="flex items-center justify-between rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 dark:border-emerald-900/50 dark:bg-emerald-950/40">
+                <span className="text-sm font-medium text-emerald-800 dark:text-emerald-300">
+                  Kembalian
+                </span>
+                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">
                   {formatRupiah(change)}
                 </span>
               </div>
