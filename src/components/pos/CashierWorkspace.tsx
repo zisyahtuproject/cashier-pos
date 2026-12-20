@@ -1024,7 +1024,10 @@ export function CashierWorkspace({
     apiFetch(`/orders/${encodeURIComponent(historyId)}/complete`, {
       method: 'POST',
     })
-      .then(() => setLoadedHistoryKey(''))
+      .then(() => {
+        setCompleteError(null);
+        setLoadedHistoryKey('');
+      })
       .catch((err) => {
         if (handleApiAuthFailure(err)) return;
         setCompleteError(
