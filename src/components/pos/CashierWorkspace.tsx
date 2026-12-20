@@ -423,7 +423,11 @@ export function CashierWorkspace({
   const [idempotencyKey, setIdempotencyKey] = useState<string>('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [submitOrderError, setSubmitOrderError] = useState<string | null>(null);
-  const [activeReceipt, setActiveReceipt] = useState<OrderSummary | null>(null);
+  // historyOrderId terisi hanya bila struk dibuka dari riwayat (tutup => tandai Completed).
+  const [activeReceipt, setActiveReceipt] = useState<{
+    order: OrderSummary;
+    historyOrderId: string | null;
+  } | null>(null);
 
   // Server History state
   const [showHistory, setShowHistory] = useState(false);
@@ -452,7 +456,6 @@ export function CashierWorkspace({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const previewSeqRef = useRef(0);
-  const historyReceiptIdRef = useRef<string | null>(null);
 
   const selectedOutlet = useMemo(
     () => outlets.find((o) => o.outlet_id === selectedOutletId) || null,
@@ -490,6 +493,14 @@ export function CashierWorkspace({
     }
     return false;
   }, []);
+
+  const reportHistoryError = useCallback(
+    (err: unknown, fallback: string) => {
+      if (handleApiAuthFailure(err)) return;
+      setHistoryError(err instanceof Error ? err.message : fallback);
+    },
+    [handleApiAuthFailure]
+  );
 
   // Sync theme class to DOM
   useEffect(() => {
@@ -963,10 +974,7 @@ export function CashierWorkspace({
       })
       .catch((err) => {
         if (!active) return;
-        if (handleApiAuthFailure(err)) return;
-        setHistoryError(
-          err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan.'
-        );
+        reportHistoryError(err, 'Gagal memuat riwayat pesanan.');
       });
 
     return () => {
@@ -981,7 +989,7 @@ export function CashierWorkspace({
     historySearch,
     tables,
     paymentMethods,
-    handleApiAuthFailure,
+    reportHistoryError,
   ]);
 
   const handleOpenHistoryReceipt = async (ord: OrderSummary) => {
@@ -992,13 +1000,9 @@ export function CashierWorkspace({
       );
       const mapped = mapServerOrderToSummary(detail, tables, paymentMethods);
       setShowHistory(false);
-      historyReceiptIdRef.current = ord.id;
-      setActiveReceipt(mapped);
+      setActiveReceipt({ order: mapped, historyOrderId: ord.id });
     } catch (err) {
-      if (handleApiAuthFailure(err)) return;
-      setHistoryError(
-        err instanceof Error ? err.message : 'Gagal memuat detail struk.'
-      );
+      reportHistoryError(err, 'Gagal memuat detail struk.');
     } finally {
       setLoadingReceiptId(null);
     }
@@ -1006,21 +1010,15 @@ export function CashierWorkspace({
 
   // Tutup struk (Selesai, X, Escape). Struk riwayat menandai Completed; server yang memutuskan.
   const closeReceipt = useCallback(() => {
-    const historyId = historyReceiptIdRef.current;
-    historyReceiptIdRef.current = null;
+    const historyId = activeReceipt?.historyOrderId;
     setActiveReceipt(null);
     if (!historyId) return;
     apiFetch(`/orders/${encodeURIComponent(historyId)}/complete`, {
       method: 'POST',
     })
       .then(() => setLoadedHistoryKey(''))
-      .catch((err) => {
-        if (handleApiAuthFailure(err)) return;
-        setHistoryError(
-          err instanceof Error ? err.message : 'Gagal menyelesaikan pesanan.'
-        );
-      });
-  }, [handleApiAuthFailure]);
+      .catch((err) => reportHistoryError(err, 'Gagal menyelesaikan pesanan.'));
+  }, [activeReceipt, reportHistoryError]);
 
   // Keyboard shortcuts
   const canOpenPayment =
@@ -1204,7 +1202,7 @@ export function CashierWorkspace({
 
       const summary = mapServerOrderToSummary(created, tables, paymentMethods);
       setShowPayment(false);
-      setActiveReceipt(summary);
+      setActiveReceipt({ order: summary, historyOrderId: null });
       clearCart();
       reloadOutletResources();
     } catch (err) {
@@ -1266,7 +1264,7 @@ export function CashierWorkspace({
         };
 
         setShowPayment(false);
-        setActiveReceipt(offlineSummary);
+        setActiveReceipt({ order: offlineSummary, historyOrderId: null });
         clearCart();
         return;
       }
@@ -2003,7 +2001,7 @@ export function CashierWorkspace({
 
       {activeReceipt && (
         <ReceiptModal
-          order={activeReceipt}
+          order={activeReceipt.order}
           outletName={selectedOutlet?.outlet_name || BRAND_NAME}
           onClose={closeReceipt}
         />
