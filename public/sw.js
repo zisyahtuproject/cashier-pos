@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zora-pos-shell-v1';
+const CACHE_NAME = 'zora-pos-shell-v3';
 const APP_SHELL_URLS = ['/', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

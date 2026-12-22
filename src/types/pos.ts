@@ -41,6 +41,7 @@ export interface OrderOptionsData {
   order_methods: LookupOption[];
   payment_methods: LookupOption[];
   payment_statuses: LookupOption[];
+  fulfillment_statuses?: LookupOption[];
 }
 
 export interface RestaurantTable {
@@ -106,7 +107,10 @@ export interface OrderSummary {
   systemFee: number;
   total: number;
   paymentMethod: string;
+  paymentStatusCode?: string;
+  fulfillmentStatusCode?: string;
   amountPaid: number;
   change: number;
+  isCashierOrder?: boolean;
   isOfflinePending?: boolean;
 }
