@@ -689,10 +689,10 @@ export function CashierWorkspace({
         }),
       });
       await loadIncomingOrders(true);
+      // PUT di atas sudah menandai Completed: struk tidak perlu memanggil /complete saat ditutup.
       setActiveReceipt({
-        ...ord,
-        paymentStatusCode: 'PAY_PAID',
-        fulfillmentStatusCode: 'FUL_COMPLETED',
+        order: { ...ord, paymentStatusCode: 'PAY_PAID', fulfillmentStatusCode: 'FUL_COMPLETED' },
+        completeOnCloseId: null,
       });
       setShowIncoming(false);
     } catch (err) {
@@ -733,8 +733,8 @@ export function CashierWorkspace({
       await loadIncomingOrders(true);
       if (targetCode === 'FUL_COMPLETED') {
         setActiveReceipt({
-          ...ord,
-          fulfillmentStatusCode: 'FUL_COMPLETED',
+          order: { ...ord, fulfillmentStatusCode: 'FUL_COMPLETED' },
+          completeOnCloseId: null,
         });
         setShowIncoming(false);
       }
