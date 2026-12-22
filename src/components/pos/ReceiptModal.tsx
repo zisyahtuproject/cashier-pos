@@ -59,11 +59,12 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
                 Meja: {order.tableNumber}
               </p>
             )}
-            {order.customerName && (
-              <p className="mt-0.5 text-xs font-medium text-slate-700 dark:text-slate-200 print:text-black">
-                Pelanggan: {order.customerName}
-              </p>
-            )}
+            {order.customerName &&
+              !/^\[Batal:\s*.+?\]$/.test(order.customerName) && (
+                <p className="mt-0.5 text-xs font-medium text-slate-700 dark:text-slate-200 print:text-black">
+                  Pelanggan: {order.customerName}
+                </p>
+              )}
           </div>
 
           <div className="space-y-2 border-b border-dashed border-slate-300 pb-4 dark:border-slate-700 print:border-black print:pb-2">
@@ -77,8 +78,8 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
                     {item.quantity} x {formatRupiah(item.unitPrice)}
                   </p>
                   {item.note && (
-                    <p className="text-xs italic text-slate-400 dark:text-slate-400 print:text-black">
-                      Catatan: {item.note}
+                    <p className="mt-0.5 text-xs font-medium italic text-amber-700 dark:text-amber-300 print:text-black">
+                      Catatan: &ldquo;{item.note}&rdquo;
                     </p>
                   )}
                 </div>
@@ -141,7 +142,7 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
           >
             <Printer className="h-4 w-4" />
             Cetak Struk

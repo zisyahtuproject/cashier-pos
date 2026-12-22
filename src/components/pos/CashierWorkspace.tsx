@@ -26,6 +26,7 @@ import {
   RefreshCw,
   AlertCircle,
   CloudOff,
+  Bell,
 } from 'lucide-react';
 import { formatRupiah } from '@/data/mockProducts';
 import {
@@ -271,8 +272,21 @@ function mapServerOrderToSummary(
       raw.payment_method ?? raw.lookup_items_orders_payment_methodTolookup_items,
       paymentMethods
     ),
+    paymentStatusCode:
+      typeof (raw.lookup_items_orders_payment_statusTolookup_items as Record<string, unknown> | undefined)?.lookup_string === 'string'
+        ? String((raw.lookup_items_orders_payment_statusTolookup_items as Record<string, unknown>).lookup_string)
+        : typeof raw.payment_status === 'string'
+          ? raw.payment_status
+          : undefined,
+    fulfillmentStatusCode:
+      typeof (raw.lookup_items_orders_fulfillment_statusTolookup_items as Record<string, unknown> | undefined)?.lookup_string === 'string'
+        ? String((raw.lookup_items_orders_fulfillment_statusTolookup_items as Record<string, unknown>).lookup_string)
+        : typeof raw.fulfillment_status === 'string'
+          ? raw.fulfillment_status
+          : undefined,
     amountPaid,
     change,
+    isCashierOrder: Boolean(raw.is_cashier_order),
   };
 }
 
@@ -401,6 +415,13 @@ export function CashierWorkspace({
   );
   const [paidStatusId, setPaidStatusId] =
     useState<string>(initialPaidStatusId);
+  const [fulfillmentStatuses, setFulfillmentStatuses] = useState<
+    LookupOption[]
+  >(
+    Array.isArray(preloadedOpts?.fulfillment_statuses)
+      ? preloadedOpts.fulfillment_statuses
+      : []
+  );
   const [tables, setTables] = useState<RestaurantTable[]>(
     initialBoot?.preloadedOutlet?.tables || []
   );
@@ -454,6 +475,16 @@ export function CashierWorkspace({
   const [showOutbox, setShowOutbox] = useState(false);
   const [syncingOutbox, setSyncingOutbox] = useState(false);
   const [isOfflinePreview, setIsOfflinePreview] = useState(false);
+  const [showIncoming, setShowIncoming] = useState(false);
+  const [incomingOrders, setIncomingOrders] = useState<OrderSummary[]>([]);
+  const [incomingFilter, setIncomingFilter] = useState<
+    'Aktif' | 'Semua' | 'Proses' | 'Siap Disajikan' | 'Selesai' | 'Dibatalkan'
+  >('Aktif');
+  const [incomingLoading, setIncomingLoading] = useState(false);
+  const [incomingError, setIncomingError] = useState<string | null>(null);
+  const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancelReasonInput, setCancelReasonInput] = useState('');
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const previewSeqRef = useRef(0);
@@ -534,6 +565,188 @@ export function CashierWorkspace({
       }).catch(() => {});
     }
   }, [initialBoot]);
+
+  const resolveOrderFulfillmentLabel = useCallback(
+    (
+      ord: OrderSummary
+    ): 'Proses' | 'Siap Disajikan' | 'Selesai' | 'Dibatalkan' => {
+      const code = ord.fulfillmentStatusCode;
+      if (!code) return 'Proses';
+      const matched = fulfillmentStatuses.find(
+        (s) => s.lookup_item_id === code || s.lookup_string === code
+      );
+      const norm = matched?.lookup_string || code;
+      if (norm === 'FUL_SERVED') return 'Siap Disajikan';
+      if (norm === 'FUL_COMPLETED') return 'Selesai';
+      if (norm === 'FUL_CANCELLED') return 'Dibatalkan';
+      return 'Proses';
+    },
+    [fulfillmentStatuses]
+  );
+
+  const ensureFulfillmentLookupId = useCallback(
+    async (
+      targetCode:
+        | 'FUL_PREPARING'
+        | 'FUL_SERVED'
+        | 'FUL_COMPLETED'
+        | 'FUL_CANCELLED'
+    ): Promise<string | undefined> => {
+      const existing = fulfillmentStatuses.find(
+        (s) => s.lookup_string === targetCode
+      )?.lookup_item_id;
+      if (existing) return existing;
+      const qs = outletParam
+        ? `?outlet_id=${encodeURIComponent(outletParam)}`
+        : '';
+      const optsRes = await apiFetch<OrderOptionsData>(`/orders/options${qs}`);
+      const freshList = Array.isArray(optsRes?.fulfillment_statuses)
+        ? optsRes.fulfillment_statuses
+        : [];
+      if (freshList.length > 0) {
+        setFulfillmentStatuses(freshList);
+      }
+      return freshList.find((s) => s.lookup_string === targetCode)
+        ?.lookup_item_id;
+    },
+    [fulfillmentStatuses, outletParam]
+  );
+
+  const loadIncomingOrders = useCallback(
+    async (silent = false) => {
+      if (!selectedOutlet) return;
+      if (!silent) setIncomingLoading(true);
+      try {
+        const params = new URLSearchParams();
+        params.set('outlet_id', selectedOutlet.outlet_id);
+        params.set('limit', '30');
+        const tz =
+          Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
+        params.set('tz', tz);
+        const raw = await apiFetch<unknown>(`/orders?${params.toString()}`);
+        const { rows } = extractOrdersResponse(raw, 1, 30);
+        const mapped = rows
+          .map((r) => mapServerOrderToSummary(r, tables, paymentMethods))
+          .filter((o) => !o.isCashierOrder);
+        setIncomingOrders(mapped);
+      } catch {
+        // ignore if offline
+      } finally {
+        if (!silent) setIncomingLoading(false);
+      }
+    },
+    [selectedOutlet, tables, paymentMethods]
+  );
+
+  const activeIncomingOrders = useMemo(
+    () =>
+      incomingOrders.filter((o) => {
+        const label = resolveOrderFulfillmentLabel(o);
+        return label === 'Proses' || label === 'Siap Disajikan';
+      }),
+    [incomingOrders, resolveOrderFulfillmentLabel]
+  );
+
+  const filteredIncomingOrders = useMemo(() => {
+    if (incomingFilter === 'Semua') return incomingOrders;
+    if (incomingFilter === 'Aktif') return activeIncomingOrders;
+    return incomingOrders.filter(
+      (o) => resolveOrderFulfillmentLabel(o) === incomingFilter
+    );
+  }, [
+    incomingOrders,
+    activeIncomingOrders,
+    incomingFilter,
+    resolveOrderFulfillmentLabel,
+  ]);
+
+  useEffect(() => {
+    if (!selectedOutlet) return;
+    void loadIncomingOrders(false);
+    const timer = setInterval(() => {
+      if (navigator.onLine) {
+        void loadIncomingOrders(true);
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [selectedOutlet, loadIncomingOrders]);
+
+  const handleConfirmIncomingOrder = async (ord: OrderSummary) => {
+    if (!paidStatusId) return;
+    setConfirmingOrderId(ord.id);
+    setIncomingError(null);
+    try {
+      const completedId = await ensureFulfillmentLookupId('FUL_COMPLETED').catch(
+        () => undefined
+      );
+      await apiFetch(`/orders/${encodeURIComponent(ord.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          payment_status: paidStatusId,
+          payment_method: 'cash',
+          amount_paid: ord.total,
+          ...(completedId ? { fulfillment_status: completedId } : {}),
+        }),
+      });
+      await loadIncomingOrders(true);
+      setActiveReceipt({
+        ...ord,
+        paymentStatusCode: 'PAY_PAID',
+        fulfillmentStatusCode: 'FUL_COMPLETED',
+      });
+      setShowIncoming(false);
+    } catch (err) {
+      if (handleApiAuthFailure(err)) return;
+      setIncomingError(
+        err instanceof Error ? err.message : 'Gagal memproses pesanan masuk.'
+      );
+    } finally {
+      setConfirmingOrderId(null);
+    }
+  };
+
+  const handleUpdateFulfillmentStatus = async (
+    ord: OrderSummary,
+    targetCode: 'FUL_PREPARING' | 'FUL_SERVED' | 'FUL_COMPLETED' | 'FUL_CANCELLED',
+    cancelReason?: string
+  ) => {
+    setConfirmingOrderId(ord.id);
+    setIncomingError(null);
+    try {
+      const targetId = await ensureFulfillmentLookupId(targetCode);
+      if (!targetId) {
+        setIncomingError(`Status ${targetCode} belum tersedia di server.`);
+        return;
+      }
+      const trimmedReason = cancelReason?.trim();
+      await apiFetch(`/orders/${encodeURIComponent(ord.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          fulfillment_status: targetId,
+          ...(targetCode === 'FUL_CANCELLED' && trimmedReason
+            ? { customer_name: `[Batal: ${trimmedReason.slice(0, 85)}]` }
+            : {}),
+        }),
+      });
+      setCancellingOrderId(null);
+      setCancelReasonInput('');
+      await loadIncomingOrders(true);
+      if (targetCode === 'FUL_COMPLETED') {
+        setActiveReceipt({
+          ...ord,
+          fulfillmentStatusCode: 'FUL_COMPLETED',
+        });
+        setShowIncoming(false);
+      }
+    } catch (err) {
+      if (handleApiAuthFailure(err)) return;
+      setIncomingError(
+        err instanceof Error ? err.message : 'Gagal memperbarui status pesanan.'
+      );
+    } finally {
+      setConfirmingOrderId(null);
+    }
+  };
 
   // Load outbox orders on mount
   useEffect(() => {
@@ -747,6 +960,11 @@ export function CashierWorkspace({
 
         setOrderMethods(oMethods);
         setPaymentMethods(pMethods);
+        setFulfillmentStatuses(
+          Array.isArray(optsRes?.fulfillment_statuses)
+            ? optsRes.fulfillment_statuses
+            : []
+        );
 
         const paidLookup = pStatuses.find(
           (s) => s.lookup_string === 'PAY_PAID'
@@ -795,6 +1013,9 @@ export function CashierWorkspace({
             order_methods: oMethods,
             payment_methods: pMethods,
             payment_statuses: pStatuses,
+            fulfillment_statuses: Array.isArray(optsRes?.fulfillment_statuses)
+              ? optsRes.fulfillment_statuses
+              : [],
           },
           tables: scopedTables,
         }).catch(() => {});
@@ -813,6 +1034,7 @@ export function CashierWorkspace({
               const opts = cached.options.options;
               setOrderMethods(opts.order_methods || []);
               setPaymentMethods(opts.payment_methods || []);
+              setFulfillmentStatuses(opts.fulfillment_statuses || []);
               const paidLookup = opts.payment_statuses?.find(
                 (s) => s.lookup_string === 'PAY_PAID'
               );
@@ -1428,6 +1650,24 @@ export function CashierWorkspace({
               <Sun className="h-4 w-4" />
             ) : (
               <Moon className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIncomingError(null);
+              setShowIncoming(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            title="Pesanan Masuk dari Order Online/Meja"
+          >
+            <Bell className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <span className="hidden sm:inline">Pesanan Masuk</span>
+            {activeIncomingOrders.length > 0 && (
+              <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {activeIncomingOrders.length}
+              </span>
             )}
           </button>
 
@@ -2112,6 +2352,270 @@ export function CashierWorkspace({
                     </div>
                   </div>
                 ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Incoming Orders Modal */}
+      {showIncoming && !activeReceipt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Pesanan Masuk
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pesanan dari pelanggan yang menunggu pembayaran di kasir
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowIncoming(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="border-b border-slate-100 px-5 py-2.5 dark:border-slate-800">
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                {(
+                  [
+                    'Aktif',
+                    'Semua',
+                    'Proses',
+                    'Siap Disajikan',
+                    'Selesai',
+                    'Dibatalkan',
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setIncomingFilter(tab)}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                      incomingFilter === tab
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+              {incomingError && (
+                <p className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-600 dark:bg-rose-950/40 dark:text-rose-300">
+                  {incomingError}
+                </p>
+              )}
+              {incomingLoading ? (
+                <div className="flex flex-col items-center justify-center py-10 text-slate-400">
+                  <RefreshCw className="mb-2 h-6 w-6 animate-spin text-blue-600" />
+                  <p className="text-xs">Memuat pesanan masuk...</p>
+                </div>
+              ) : filteredIncomingOrders.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-400">
+                  Belum ada pesanan masuk pada filter ini
+                </p>
+              ) : (
+                filteredIncomingOrders.map((ord) => {
+                  const isPaid =
+                    ord.paymentStatusCode === 'PAY_PAID' ||
+                    (paidStatusId && ord.paymentStatusCode === paidStatusId);
+                  const fLabel = resolveOrderFulfillmentLabel(ord);
+                  const currentCode =
+                    fLabel === 'Siap Disajikan'
+                      ? 'FUL_SERVED'
+                      : fLabel === 'Selesai'
+                        ? 'FUL_COMPLETED'
+                        : fLabel === 'Dibatalkan'
+                          ? 'FUL_CANCELLED'
+                          : 'FUL_PREPARING';
+                  const cancelMatch =
+                    typeof ord.customerName === 'string'
+                      ? ord.customerName.match(/^\[Batal:\s*(.+?)\]$/)
+                      : null;
+                  const cleanCustomerName = cancelMatch
+                    ? null
+                    : ord.customerName;
+                  const cancelReasonText = cancelMatch ? cancelMatch[1] : null;
+                  return (
+                    <div
+                      key={ord.id}
+                      className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                            {ord.orderNumber}
+                            {ord.tableNumber ? ` • Meja ${ord.tableNumber}` : ''}
+                            {cleanCustomerName ? ` — ${cleanCustomerName}` : ''}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                              {formatRupiah(ord.total)}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                isPaid
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                              }`}
+                            >
+                              {isPaid ? 'Lunas' : 'Belum Bayar'}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                fLabel === 'Siap Disajikan'
+                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : fLabel === 'Selesai'
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                    : fLabel === 'Dibatalkan'
+                                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                      : 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                              }`}
+                            >
+                              {fLabel}
+                            </span>
+                          </div>
+                        </div>
+                        {!isPaid && fLabel !== 'Dibatalkan' && (
+                          <button
+                            type="button"
+                            disabled={confirmingOrderId === ord.id}
+                            onClick={() => void handleConfirmIncomingOrder(ord)}
+                            className="shrink-0 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            {confirmingOrderId === ord.id
+                              ? 'Memproses...'
+                              : 'Terima & Lunas'}
+                          </button>
+                        )}
+                      </div>
+
+                      {ord.items.length > 0 && (
+                        <div className="space-y-1.5 rounded-lg border border-slate-200/70 bg-white/80 p-2.5 dark:border-slate-700/60 dark:bg-slate-900/60">
+                          {ord.items.map((item) => (
+                            <div
+                              key={item.id}
+                              className="text-xs text-slate-700 dark:text-slate-200"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-medium">
+                                  <span className="font-bold text-blue-600 dark:text-blue-400">
+                                    {item.quantity}x
+                                  </span>{' '}
+                                  {item.name}
+                                </span>
+                                <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {formatRupiah(item.subtotalPrice)}
+                                </span>
+                              </div>
+                              {item.note && (
+                                <p className="mt-1 rounded-md border border-amber-200/80 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-200">
+                                  Catatan: &ldquo;{item.note}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {cancelReasonText && (
+                        <p className="rounded-lg border border-rose-200/80 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                          Alasan pembatalan: {cancelReasonText}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap gap-1.5 border-t border-slate-200/70 pt-2 dark:border-slate-700/60">
+                        {(
+                          [
+                            { code: 'FUL_PREPARING', label: 'Proses' },
+                            { code: 'FUL_SERVED', label: 'Siap Disajikan' },
+                            { code: 'FUL_COMPLETED', label: 'Selesai' },
+                            { code: 'FUL_CANCELLED', label: 'Dibatalkan' },
+                          ] as const
+                        ).map((st) => {
+                          const isCurrent = currentCode === st.code;
+                          return (
+                            <button
+                              key={st.code}
+                              type="button"
+                              disabled={
+                                confirmingOrderId === ord.id || isCurrent
+                              }
+                              onClick={() => {
+                                if (st.code === 'FUL_CANCELLED') {
+                                  setCancellingOrderId(ord.id);
+                                  setCancelReasonInput('');
+                                  return;
+                                }
+                                void handleUpdateFulfillmentStatus(ord, st.code);
+                              }}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                isCurrent
+                                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                                  : st.code === 'FUL_CANCELLED'
+                                    ? 'bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70'
+                                    : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-700'
+                              } disabled:opacity-50`}
+                            >
+                              {st.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {cancellingOrderId === ord.id && (
+                        <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50/70 p-2.5 dark:border-rose-900/60 dark:bg-rose-950/30">
+                          <input
+                            type="text"
+                            value={cancelReasonInput}
+                            onChange={(e) => setCancelReasonInput(e.target.value)}
+                            maxLength={85}
+                            placeholder="Masukkan alasan pembatalan (wajib)..."
+                            className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-rose-400 dark:border-rose-800 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancellingOrderId(null);
+                                setCancelReasonInput('');
+                              }}
+                              className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                confirmingOrderId === ord.id ||
+                                !cancelReasonInput.trim()
+                              }
+                              onClick={() =>
+                                void handleUpdateFulfillmentStatus(
+                                  ord,
+                                  'FUL_CANCELLED',
+                                  cancelReasonInput
+                                )
+                              }
+                              className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                            >
+                              Konfirmasi Batal
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
