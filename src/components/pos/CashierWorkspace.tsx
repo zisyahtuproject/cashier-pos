@@ -1571,7 +1571,7 @@ export function CashierWorkspace({
         try {
           await saveOutboxOrder(outboxItem);
         } catch {
-          setPreviewError(
+          setSubmitOrderError(
             'Gagal menyimpan transaksi offline ke perangkat. Mohon coba lagi.'
           );
           return;
