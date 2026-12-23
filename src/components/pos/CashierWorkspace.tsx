@@ -50,6 +50,7 @@ import {
   ApiError,
   SUBSCRIPTION_INACTIVE_CODE,
   apiFetch,
+  API_BASE_URL,
   generateIdempotencyKey,
   logoutToAuth,
   redirectToAuth,
@@ -66,6 +67,7 @@ import {
   saveSessionCache,
 } from '@/lib/offlineDb';
 import { itemsToSync, retryAtFrom, tempOrderNumber } from '@/lib/outbox';
+import { openTicketedStream } from '@/lib/realtime';
 import {
   calculateOfflinePreview,
   formatFeeRateLabel,
@@ -106,6 +108,13 @@ function getThemeSnapshot(): boolean {
 }
 function getThemeServerSnapshot(): boolean {
   return false;
+}
+
+async function fetchRealtimeTicket(): Promise<string> {
+  const { ticket } = await apiFetch<{ ticket: string }>('/realtime/ticket', {
+    method: 'POST',
+  });
+  return ticket;
 }
 
 function mapRawCatalog(rawCatalog: Record<string, unknown>[]): {
@@ -512,6 +521,45 @@ export function CashierWorkspace({
     return outlets.length > 1 ? selectedOutlet.outlet_id : undefined;
   }, [outlets.length, selectedOutlet]);
 
+  // Outlet terpilih hilang dari sesi (dicabut atau dipindah): kosongkan dan minta pilih lagi.
+  if (selectedOutletId && !selectedOutlet) {
+    setSelectedOutletId('');
+    setShowOutletPicker(true);
+    setShowPayment(false);
+    setCart([]);
+    setCustomerName('');
+    setSelectedTableId('');
+    setIdempotencyKey('');
+    setSelectedCategory('all');
+    setCatalogError(null);
+    setIncomingOrders([]);
+  }
+
+  const reloadOutletResources = useCallback(() => {
+    setCatalogError(null);
+    setOutletReloadToken((t) => t + 1);
+  }, []);
+
+  // Satu jalur untuk sesi baru (server atau IndexedDB). true bila outlet atau company berubah;
+  // bila sama, state dibiarkan supaya SSE dan katalog tidak dimuat ulang.
+  const sessionSignatureRef = useRef(
+    JSON.stringify([initialOutlets, initialCompanies])
+  );
+  const applySession = useCallback((rbac: RbacMenuData): boolean => {
+    const nextOutlets = Array.isArray(rbac.outlets) ? rbac.outlets : [];
+    const nextCompanies = Array.isArray(rbac.companies) ? rbac.companies : [];
+    setCashierUserId(rbac.user?.user_id || '');
+    setCashierUserName(
+      rbac.user?.full_name || rbac.user?.name || rbac.user?.email || ''
+    );
+    const signature = JSON.stringify([nextOutlets, nextCompanies]);
+    if (signature === sessionSignatureRef.current) return false;
+    sessionSignatureRef.current = signature;
+    setOutlets(nextOutlets);
+    setCompanies(nextCompanies);
+    return true;
+  }, []);
+
   const handleApiAuthFailure = useCallback((err: unknown): boolean => {
     if (err instanceof ApiError) {
       if (err.status === 401) {
@@ -561,7 +609,13 @@ export function CashierWorkspace({
     // HTML tersimpan dari service worker tidak boleh menimpa data yang lebih baru.
     void claimBootSnapshot(fetchedAt)
       .then(async (isNew) => {
-        if (!isNew) return;
+        if (!isNew) {
+          const cached = await getSessionCache();
+          if (cached?.rbac) applySession(cached.rbac);
+          // Muat ulang outlet; saat offline jatuh ke simpanan IndexedDB.
+          reloadOutletResources();
+          return;
+        }
         await saveSessionCache(rbac);
         if (!preloadedOutlet) return;
         const mapped = mapRawCatalog(preloadedOutlet.rawCatalog);
@@ -574,7 +628,7 @@ export function CashierWorkspace({
         });
       })
       .catch(() => {});
-  }, [initialBoot]);
+  }, [initialBoot, applySession, reloadOutletResources]);
 
   const resolveOrderFulfillmentLabel = useCallback(
     (
@@ -652,118 +706,56 @@ export function CashierWorkspace({
       return;
     }
 
-    let stopped = false;
-    let source: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-
-    const reconnect = () => {
-      source?.close();
-      if (stopped) return;
-      failures += 1;
-      void loadIncomingOrders();
-      retry = setTimeout(connect, Math.min(2000 * failures, 30000));
-    };
-
-    async function connect() {
-      try {
-        const { ticket } = await apiFetch<{ ticket: string }>(
-          '/realtime/ticket',
-          { method: 'POST' }
-        );
-        if (stopped || !selectedOutlet) return;
-        const qs = new URLSearchParams({
+    void loadIncomingOrders();
+    return openTicketedStream({
+      getTicket: fetchRealtimeTicket,
+      url: (ticket) =>
+        `${API_BASE_URL}/realtime/orders?${new URLSearchParams({
           outlet_id: selectedOutlet.outlet_id,
           ticket,
-        });
-        const apiBase =
-          process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
-        source = new EventSource(`${apiBase}/realtime/orders?${qs}`);
-        source.onopen = () => {
-          failures = 0;
-          void loadIncomingOrders();
-        };
-        source.addEventListener('order.changed', () => {
-          void loadIncomingOrders();
-        });
-        source.onerror = reconnect;
-      } catch (err) {
-        if (!handleApiAuthFailure(err)) reconnect();
-      }
-    }
-
-    void loadIncomingOrders();
-    void connect();
-    return () => {
-      stopped = true;
-      clearTimeout(retry);
-      source?.close();
-    };
+        })}`,
+      events: { 'order.changed': () => void loadIncomingOrders() },
+      onOpen: () => void loadIncomingOrders(),
+      onDrop: () => void loadIncomingOrders(),
+      isFatal: handleApiAuthFailure,
+    });
   }, [selectedOutlet, loadIncomingOrders, handleApiAuthFailure]);
 
   // SSE Perubahan Plan / Izin (GET /realtime/stream) + refresh berkala 5 menit untuk pajak
   useEffect(() => {
     let stopped = false;
-    let source: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
 
-    const refreshRbac = async () => {
+    const refreshRbac = async (forceReload = false) => {
       try {
         const rbac = await apiFetch<RbacMenuData>('/auth/rbac-menu');
         if (stopped || !rbac) return;
-        setCashierUserId(rbac.user?.user_id || '');
-        setOutlets(Array.isArray(rbac.outlets) ? rbac.outlets : []);
-        setCompanies(Array.isArray(rbac.companies) ? rbac.companies : []);
+        const changed = applySession(rbac);
+        if (changed || forceReload) reloadOutletResources();
         void saveSessionCache(rbac).catch(() => {});
       } catch (err) {
         handleApiAuthFailure(err);
       }
     };
 
-    const reconnect = () => {
-      source?.close();
-      if (stopped) return;
-      failures += 1;
-      retry = setTimeout(connect, Math.min(2000 * failures, 30000));
-    };
-
-    async function connect() {
-      try {
-        const { ticket } = await apiFetch<{ ticket: string }>(
-          '/realtime/ticket',
-          { method: 'POST' }
-        );
-        if (stopped) return;
-        const apiBase =
-          process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
-        source = new EventSource(
-          `${apiBase}/realtime/stream?ticket=${encodeURIComponent(ticket)}`
-        );
-        source.onopen = () => {
-          failures = 0;
-        };
-        source.addEventListener('rbac.changed', () => {
-          void refreshRbac();
-        });
-        source.onerror = reconnect;
-      } catch (err) {
-        if (!handleApiAuthFailure(err)) reconnect();
-      }
-    }
-
-    void connect();
+    const closeStream = openTicketedStream({
+      getTicket: fetchRealtimeTicket,
+      url: (ticket) =>
+        `${API_BASE_URL}/realtime/stream?ticket=${encodeURIComponent(ticket)}`,
+      events: { 'rbac.changed': () => void refreshRbac(true) },
+      // Perubahan selama stream putus tidak dikirim ulang oleh server.
+      onOpen: () => void refreshRbac(),
+      isFatal: handleApiAuthFailure,
+    });
     const taxTimer = setInterval(() => {
       if (navigator.onLine) void refreshRbac();
     }, 300000);
 
     return () => {
       stopped = true;
-      clearTimeout(retry);
       clearInterval(taxTimer);
-      source?.close();
+      closeStream();
     };
-  }, [handleApiAuthFailure]);
+  }, [handleApiAuthFailure, applySession, reloadOutletResources]);
 
   const handleConfirmIncomingOrder = async (ord: OrderSummary) => {
     setConfirmingOrderId(ord.id);
@@ -967,16 +959,7 @@ export function CashierWorkspace({
       .then((rbac) => {
         if (!active) return;
         const userOutlets = Array.isArray(rbac.outlets) ? rbac.outlets : [];
-        const userCompanies = Array.isArray(rbac.companies)
-          ? rbac.companies
-          : [];
-
-        setOutlets(userOutlets);
-        setCompanies(userCompanies);
-        setCashierUserId(rbac.user?.user_id || '');
-        setCashierUserName(
-          rbac.user?.full_name || rbac.user?.name || rbac.user?.email || ''
-        );
+        applySession(rbac);
         void saveSessionCache(rbac).catch(() => {});
 
         if (userOutlets.length === 1) {
@@ -1005,18 +988,7 @@ export function CashierWorkspace({
             const userOutlets = Array.isArray(cached.rbac.outlets)
               ? cached.rbac.outlets
               : [];
-            const userCompanies = Array.isArray(cached.rbac.companies)
-              ? cached.rbac.companies
-              : [];
-            setOutlets(userOutlets);
-            setCompanies(userCompanies);
-            setCashierUserId(cached.rbac.user?.user_id || '');
-            setCashierUserName(
-              cached.rbac.user?.full_name ||
-                cached.rbac.user?.name ||
-                cached.rbac.user?.email ||
-                ''
-            );
+            applySession(cached.rbac);
             if (userOutlets.length === 1) {
               setSelectedOutletId(userOutlets[0].outlet_id);
               setShowOutletPicker(false);
@@ -1049,7 +1021,7 @@ export function CashierWorkspace({
     return () => {
       active = false;
     };
-  }, [initialBoot, handleApiAuthFailure, sessionReloadToken]);
+  }, [initialBoot, handleApiAuthFailure, applySession, sessionReloadToken]);
 
   // 2. Load options, catalog, and optional restaurant-tables when outlet changes or reloads
   const outletLoadKey = selectedOutlet
@@ -1058,11 +1030,6 @@ export function CashierWorkspace({
   const catalogLoading = Boolean(
     outletLoadKey && loadedOutletId !== outletLoadKey && !catalogError
   );
-
-  const reloadOutletResources = () => {
-    setCatalogError(null);
-    setOutletReloadToken((t) => t + 1);
-  };
 
   useEffect(() => {
     if (!selectedOutlet || !outletLoadKey) return;
@@ -1282,6 +1249,7 @@ export function CashierWorkspace({
     cartPreviewPayload,
     cart,
     activeCompany,
+    loadedOutletId,
     handleApiAuthFailure,
   ]);
 
@@ -2214,7 +2182,7 @@ export function CashierWorkspace({
       </div>
 
       {/* Outlet Picker Modal */}
-      {showOutletPicker && outlets.length > 1 && (
+      {showOutletPicker && outlets.length > 0 && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
