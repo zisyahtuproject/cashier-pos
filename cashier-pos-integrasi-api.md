@@ -49,6 +49,7 @@ Endpoint yang bisa dipakai Kasir:
 - `POST /orders`
 - `GET /orders`
 - `GET /orders/{id}`
+- `POST /orders/{id}/complete` (izin `orders` READ; hanya mengubah Order Paid menjadi Completed)
 - `GET /restaurant-tables`
 
 Endpoint lain menjawab 403, termasuk `/products`, `/product-categories`, `/orders/summary/today`, serta `PUT` dan
@@ -146,6 +147,7 @@ Contoh body:
   "payment_status": "<lookup_item_id PAY_PAID>",
   "amount_paid": 50000,
   "customer_name": "Budi",
+  "completed": true,
   "items": [
     { "product_id": "…", "quantity": 2, "notes": "less sugar" }
   ]
@@ -176,6 +178,9 @@ Field yang tidak ada di daftar kebutuhan:
   - Kosong = Direct.
   - Diisi padahal Plan tidak memakai Order method → 400.
 - **`customer_name`:** opsional, maksimal 100 karakter, untuk struk.
+- **`completed`:** opsional, boolean. `true` = Order langsung Completed (Status pesanan). Hanya boleh bersama
+  `payment_status` Paid; selain itu 400. Aplikasi kasir selalu mengirim `true`; form dashboard tidak, jadi Order-nya
+  tetap Pending.
 
 Respons 201 berisi Order lengkap, sama dengan `GET /orders/{order_id}`: `order_id`, `order_number`, semua total,
 `system_fee_amount`, `amount_paid`, `order_items[]`, `outlets.outlet_name`, dan `cashier_name`. Stok langsung terpotong
@@ -192,6 +197,9 @@ karena Order sudah Paid.
   - `date` = Hari operasional: 06.00 tanggal itu sampai 05.59 besoknya.
   - `tz` = zona perangkat. Kosong = Asia/Jakarta.
   - `search` mencari nomor Order.
+- **Menutup struk riwayat:** `POST /orders/{id}/complete`. Order Paid dengan Status pesanan Pending, Preparing, Served,
+  atau kosong menjadi Completed. Order lain (Unpaid, Refunded, sudah Completed, Cancelled) tidak berubah. Keduanya
+  dijawab 200 dengan detail Order. Order di luar Outlet Kasir → 404. "Cetak Struk" tidak memanggil endpoint ini.
 
 ## Endpoint di luar daftar kebutuhan
 
