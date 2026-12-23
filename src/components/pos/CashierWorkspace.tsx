@@ -856,14 +856,12 @@ export function CashierWorkspace({
       await loadIncomingOrders(true);
       if (targetCode === 'FUL_COMPLETED') {
         setActiveReceipt({
-<<<<<<< HEAD
-          ...ord,
-          paymentStatusCode: 'PAY_PAID',
-          fulfillmentStatusCode: 'FUL_COMPLETED',
-=======
-          order: { ...ord, fulfillmentStatusCode: 'FUL_COMPLETED' },
+          order: {
+            ...ord,
+            paymentStatusCode: 'PAY_PAID',
+            fulfillmentStatusCode: 'FUL_COMPLETED',
+          },
           completeOnCloseId: null,
->>>>>>> c037c286f606ecefb0ef630f95c1bc23c3e6066e
         });
         setShowIncoming(false);
       }
