@@ -889,6 +889,26 @@ export function CashierWorkspace({
         return;
       }
 
+      // Order tercatat atas nama pemilik cookie, sedangkan tab lama masih memegang user sebelumnya.
+      let session: RbacMenuData;
+      try {
+        session = await apiFetch<RbacMenuData>('/auth/rbac-menu');
+      } catch (err) {
+        if (handleApiAuthFailure(err)) return;
+        if (err instanceof ApiError && err.status === 429) {
+          await saveOutboxOrder({
+            ...pending[0],
+            retryAt: retryAtFrom(err.retryAfter, Date.now()),
+          });
+          setOutboxOrders(await getOutboxOrders());
+        }
+        return;
+      }
+      if (session.user?.user_id !== cashierUserId) {
+        if (applySession(session)) reloadOutletResources();
+        return;
+      }
+
       for (const item of pending) {
         try {
           await apiFetch('/orders', {
@@ -926,7 +946,13 @@ export function CashierWorkspace({
     } finally {
       setSyncingOutbox(false);
     }
-  }, [syncingOutbox, cashierUserId, handleApiAuthFailure]);
+  }, [
+    syncingOutbox,
+    cashierUserId,
+    handleApiAuthFailure,
+    applySession,
+    reloadOutletResources,
+  ]);
 
   // Auto-sync on window 'online' event and every 30s when there are pending items
   useEffect(() => {
