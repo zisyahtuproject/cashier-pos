@@ -605,15 +605,21 @@ export function CashierWorkspace({
       try {
         const params = new URLSearchParams();
         params.set('outlet_id', selectedOutlet.outlet_id);
-        params.set('limit', '30');
+        params.set('is_cashier_order', 'false');
+        params.set(
+          'fulfillment_status',
+          'FUL_PENDING,FUL_PREPARING,FUL_SERVED'
+        );
+        params.set('sort', 'oldest');
+        params.set('limit', '50');
         const tz =
           Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
         params.set('tz', tz);
         const raw = await apiFetch<unknown>(`/orders?${params.toString()}`);
-        const { rows } = extractOrdersResponse(raw, 1, 30);
-        const mapped = rows
-          .map((r) => mapServerOrderToSummary(r, tables, paymentMethods))
-          .filter((o) => !o.isCashierOrder);
+        const { rows } = extractOrdersResponse(raw, 1, 50);
+        const mapped = rows.map((r) =>
+          mapServerOrderToSummary(r, tables, paymentMethods)
+        );
         setIncomingOrders(mapped);
       } catch {
         // ignore if offline
@@ -646,32 +652,135 @@ export function CashierWorkspace({
     resolveOrderFulfillmentLabel,
   ]);
 
+  // SSE Pesanan Masuk (GET /realtime/orders) bila outlet mendukung meja; jika tidak, muat sekali
   useEffect(() => {
     if (!selectedOutlet) return;
-    void loadIncomingOrders(false);
-    const timer = setInterval(() => {
-      if (navigator.onLine) {
-        void loadIncomingOrders(true);
+    if (!selectedOutlet.has_tables) {
+      void loadIncomingOrders(false);
+      return;
+    }
+
+    let stopped = false;
+    let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+
+    const reconnect = () => {
+      source?.close();
+      if (stopped) return;
+      failures += 1;
+      void loadIncomingOrders(true);
+      retry = setTimeout(connect, Math.min(2000 * failures, 30000));
+    };
+
+    async function connect() {
+      try {
+        const { ticket } = await apiFetch<{ ticket: string }>(
+          '/realtime/ticket',
+          { method: 'POST' }
+        );
+        if (stopped || !selectedOutlet) return;
+        const qs = new URLSearchParams({
+          outlet_id: selectedOutlet.outlet_id,
+          ticket,
+        });
+        const apiBase =
+          process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
+        source = new EventSource(`${apiBase}/realtime/orders?${qs}`);
+        source.onopen = () => {
+          failures = 0;
+          void loadIncomingOrders(true);
+        };
+        source.addEventListener('order.changed', () => {
+          void loadIncomingOrders(true);
+        });
+        source.onerror = reconnect;
+      } catch (err) {
+        if (!handleApiAuthFailure(err)) reconnect();
       }
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [selectedOutlet, loadIncomingOrders]);
+    }
+
+    void loadIncomingOrders(false);
+    void connect();
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+      source?.close();
+    };
+  }, [selectedOutlet, loadIncomingOrders, handleApiAuthFailure]);
+
+  // SSE Perubahan Plan / Izin (GET /realtime/stream) + refresh berkala 5 menit untuk pajak
+  useEffect(() => {
+    let stopped = false;
+    let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+
+    const refreshRbac = async () => {
+      try {
+        const rbac = await apiFetch<RbacMenuData>('/auth/rbac-menu');
+        if (stopped || !rbac) return;
+        setOutlets(Array.isArray(rbac.outlets) ? rbac.outlets : []);
+        setCompanies(Array.isArray(rbac.companies) ? rbac.companies : []);
+        void saveSessionCache(rbac).catch(() => {});
+      } catch (err) {
+        handleApiAuthFailure(err);
+      }
+    };
+
+    const reconnect = () => {
+      source?.close();
+      if (stopped) return;
+      failures += 1;
+      retry = setTimeout(connect, Math.min(2000 * failures, 30000));
+    };
+
+    async function connect() {
+      try {
+        const { ticket } = await apiFetch<{ ticket: string }>(
+          '/realtime/ticket',
+          { method: 'POST' }
+        );
+        if (stopped) return;
+        const apiBase =
+          process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
+        source = new EventSource(
+          `${apiBase}/realtime/stream?ticket=${encodeURIComponent(ticket)}`
+        );
+        source.onopen = () => {
+          failures = 0;
+        };
+        source.addEventListener('rbac.changed', () => {
+          void refreshRbac();
+        });
+        source.onerror = reconnect;
+      } catch (err) {
+        if (!handleApiAuthFailure(err)) reconnect();
+      }
+    }
+
+    void connect();
+    const taxTimer = setInterval(() => {
+      if (navigator.onLine) void refreshRbac();
+    }, 300000);
+
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+      clearInterval(taxTimer);
+      source?.close();
+    };
+  }, [handleApiAuthFailure]);
 
   const handleConfirmIncomingOrder = async (ord: OrderSummary) => {
-    if (!paidStatusId) return;
     setConfirmingOrderId(ord.id);
     setIncomingError(null);
     try {
-      const completedId = await ensureFulfillmentLookupId('FUL_COMPLETED').catch(
-        () => undefined
-      );
-      await apiFetch(`/orders/${encodeURIComponent(ord.id)}`, {
-        method: 'PUT',
+      await apiFetch(`/orders/${encodeURIComponent(ord.id)}/pay`, {
+        method: 'POST',
         body: JSON.stringify({
-          payment_status: paidStatusId,
           payment_method: 'cash',
           amount_paid: ord.total,
-          ...(completedId ? { fulfillment_status: completedId } : {}),
         }),
       });
       await loadIncomingOrders(true);
@@ -699,27 +808,42 @@ export function CashierWorkspace({
     setConfirmingOrderId(ord.id);
     setIncomingError(null);
     try {
-      const targetId = await ensureFulfillmentLookupId(targetCode);
-      if (!targetId) {
-        setIncomingError(`Status ${targetCode} belum tersedia di server.`);
-        return;
+      if (targetCode === 'FUL_COMPLETED') {
+        const isPaid =
+          ord.paymentStatusCode === 'PAY_PAID' ||
+          (paidStatusId && ord.paymentStatusCode === paidStatusId);
+        if (isPaid) {
+          await apiFetch(`/orders/${encodeURIComponent(ord.id)}/complete`, {
+            method: 'POST',
+          });
+        } else {
+          await apiFetch(`/orders/${encodeURIComponent(ord.id)}/pay`, {
+            method: 'POST',
+            body: JSON.stringify({
+              payment_method: 'cash',
+              amount_paid: ord.total,
+            }),
+          });
+        }
+      } else {
+        const trimmedReason = cancelReason?.trim();
+        await apiFetch(`/orders/${encodeURIComponent(ord.id)}/fulfillment`, {
+          method: 'POST',
+          body: JSON.stringify({
+            status: targetCode,
+            ...(targetCode === 'FUL_CANCELLED' && trimmedReason
+              ? { cancel_reason: trimmedReason.slice(0, 200) }
+              : {}),
+          }),
+        });
       }
-      const trimmedReason = cancelReason?.trim();
-      await apiFetch(`/orders/${encodeURIComponent(ord.id)}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          fulfillment_status: targetId,
-          ...(targetCode === 'FUL_CANCELLED' && trimmedReason
-            ? { customer_name: `[Batal: ${trimmedReason.slice(0, 85)}]` }
-            : {}),
-        }),
-      });
       setCancellingOrderId(null);
       setCancelReasonInput('');
       await loadIncomingOrders(true);
       if (targetCode === 'FUL_COMPLETED') {
         setActiveReceipt({
           ...ord,
+          paymentStatusCode: 'PAY_PAID',
           fulfillmentStatusCode: 'FUL_COMPLETED',
         });
         setShowIncoming(false);
@@ -1112,7 +1236,7 @@ export function CashierWorkspace({
         if (handleApiAuthFailure(err)) return;
         const isNetworkError = !(err instanceof ApiError);
         if (isNetworkError) {
-          const local = calculateOfflinePreview(cart, activeCompany?.fee_rate);
+          const local = calculateOfflinePreview(cart, activeCompany);
           setPreviewData(local);
           setPreviewError(null);
           setIsOfflinePreview(true);
@@ -1411,23 +1535,34 @@ export function CashierWorkspace({
         const seqPart = String(outboxOrders.length + 1).padStart(4, '0');
         const tempOrderNumber = `OFF-${datePart}-${seqPart}`;
 
+        const localPreview =
+          previewData ?? calculateOfflinePreview(cart, activeCompany);
+        const offlinePayload = {
+          ...payload,
+          outlet_id: selectedOutlet.outlet_id,
+          tax_percent:
+            localPreview.tax_percent ??
+            (activeCompany?.is_tax ? Number(activeCompany.tax_percent) || 0 : 0),
+        };
         const outboxItem: OutboxOrder = {
           idempotencyKey: activeKey,
           tempOrderNumber,
           outletId: selectedOutlet.outlet_id,
-          payload,
+          payload: offlinePayload,
           clientCreatedAt: now.toISOString(),
           status: 'pending',
           attempts: 0,
         };
-        await saveOutboxOrder(outboxItem).catch(() => {});
+        try {
+          await saveOutboxOrder(outboxItem);
+        } catch {
+          setPreviewError(
+            'Gagal menyimpan transaksi offline ke perangkat. Mohon coba lagi.'
+          );
+          return;
+        }
         const updatedOutbox = await getOutboxOrders().catch(() => [outboxItem]);
         setOutboxOrders(updatedOutbox);
-
-        const localPreview = calculateOfflinePreview(
-          cart,
-          activeCompany?.fee_rate
-        );
         const offlineSummary: OrderSummary = {
           id: activeKey,
           orderNumber: tempOrderNumber,

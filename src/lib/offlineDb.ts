@@ -38,6 +38,7 @@ export interface OutboxOrder {
   idempotencyKey: string;
   tempOrderNumber: string;
   outletId: string;
+  userId?: string;
   payload: Record<string, unknown>;
   clientCreatedAt: string;
   status: 'pending' | 'syncing' | 'failed' | 'synced';

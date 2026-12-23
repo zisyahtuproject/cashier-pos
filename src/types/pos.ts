@@ -23,6 +23,8 @@ export interface CashierCompany {
   company_id?: string;
   company_name?: string;
   fee_rate: string | null;
+  is_tax?: boolean;
+  tax_percent?: number | string | null;
 }
 
 export interface RbacMenuData {
@@ -80,6 +82,7 @@ export interface OrderPreview {
   tax_amount: number;
   system_fee_amount: number;
   grand_total: number;
+  tax_percent?: number;
 }
 
 export interface ReceiptLineItem {
@@ -112,5 +115,6 @@ export interface OrderSummary {
   amountPaid: number;
   change: number;
   isCashierOrder?: boolean;
+  cancelReason?: string | null;
   isOfflinePending?: boolean;
 }

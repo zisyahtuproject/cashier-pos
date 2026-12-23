@@ -23,7 +23,8 @@ export function PaymentModal({
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [cashInput, setCashInput] = useState<string>(String(total));
 
-  const numericCash = Number(cashInput.replace(/\D/g, '')) || 0;
+  const numericCash =
+    Number(cashInput.replace(',', '.').replace(/[^0-9.]/g, '')) || 0;
   const change = method === 'cash' ? Math.max(0, numericCash - total) : 0;
   const isValid = method !== 'cash' || numericCash >= total;
 
@@ -130,7 +131,17 @@ export function PaymentModal({
                     type="text"
                     inputMode="numeric"
                     value={formattedCashInput}
-                    onChange={(e) => setCashInput(e.target.value.replace(/\D/g, ''))}
+                    onChange={(e) => {
+                      const val = e.target.value
+                        .replace(',', '.')
+                        .replace(/[^0-9.]/g, '');
+                      const parts = val.split('.');
+                      setCashInput(
+                        parts.length > 2
+                          ? `${parts[0]}.${parts.slice(1).join('')}`
+                          : val
+                      );
+                    }}
                     className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-11 pr-4 text-base font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                     placeholder="0"
                   />

@@ -1,8 +1,6 @@
-import { CartItem, OrderPreview } from '@/types/pos';
+import { CashierCompany, CartItem, OrderPreview } from '@/types/pos';
 
 // Disalin persis dari api-pos/src/utils/orderPricing.js & revenueShare.js
-export const TAX_RATE = 0;
-export const APP_FEE_RATE = 0.01;
 export const SHARE_STEP = 500;
 
 export const round2 = (n: number): number =>
@@ -14,10 +12,18 @@ export const roundShare = (raw: number): number => {
   return Math.max(SHARE_STEP, Math.floor(value / SHARE_STEP + 0.5) * SHARE_STEP);
 };
 
+export function formatFeeRateLabel(feeRate?: string | number | null): string {
+  const rate = Number(feeRate) || 0;
+  if (rate <= 0) return 'Biaya Aplikasi';
+  const pct = round2(rate * 100);
+  return `Biaya Aplikasi (${pct}%)`;
+}
+
 export function calculateOfflinePreview(
   cart: CartItem[],
-  feeRate?: string | null
+  company?: CashierCompany | null
 ): OrderPreview {
+  const percent = company?.is_tax ? Number(company.tax_percent) || 0 : 0;
   if (cart.length === 0) {
     return {
       subtotal: 0,
@@ -25,12 +31,13 @@ export function calculateOfflinePreview(
       tax_amount: 0,
       system_fee_amount: 0,
       grand_total: 0,
+      tax_percent: percent,
     };
   }
 
   let subtotal = 0;
   let discountTotal = 0;
-  const rate = APP_FEE_RATE;
+  const rate = Number(company?.fee_rate) || 0; // null = tanpa biaya
   let rawShare = 0;
 
   for (const item of cart) {
@@ -43,7 +50,7 @@ export function calculateOfflinePreview(
   }
 
   const net = subtotal - discountTotal;
-  const tax = 0;
+  const tax = percent ? round2((net * percent) / 100) : 0;
   const fee = roundShare(rawShare);
 
   return {
@@ -52,5 +59,6 @@ export function calculateOfflinePreview(
     tax_amount: tax,
     system_fee_amount: fee,
     grand_total: round2(net + tax + fee),
+    tax_percent: percent,
   };
 }
