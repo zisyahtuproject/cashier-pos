@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Banknote, QrCode, ArrowRightLeft, X, CheckCircle2 } from 'lucide-react';
 import { PaymentMethod } from '@/types/pos';
 import { formatRupiah } from '@/data/mockProducts';
+import { parseRupiah } from '@/lib/cash';
 
 interface PaymentModalProps {
   total: number;
@@ -21,19 +22,19 @@ export function PaymentModal({
   onConfirm,
 }: PaymentModalProps) {
   const [method, setMethod] = useState<PaymentMethod>('cash');
-  const [cashInput, setCashInput] = useState<string>(String(total));
+  // Total bisa bersen selama pembulatan server belum dirilis; uang pas dibulatkan ke atas.
+  const exactCash = Math.ceil(total);
+  const [numericCash, setNumericCash] = useState(exactCash);
 
-  const numericCash =
-    Number(cashInput.replace(',', '.').replace(/[^0-9.]/g, '')) || 0;
   const change = method === 'cash' ? Math.max(0, numericCash - total) : 0;
   const isValid = method !== 'cash' || numericCash >= total;
 
-  const quickAmounts = [total, 10000, 20000, 50000, 100000].filter(
+  const quickAmounts = [exactCash, 10000, 20000, 50000, 100000].filter(
     (v, i, arr) => arr.indexOf(v) === i
   );
 
-  const formattedCashInput = cashInput
-    ? Number(cashInput).toLocaleString('id-ID')
+  const formattedCashInput = numericCash
+    ? numericCash.toLocaleString('id-ID')
     : '';
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -131,17 +132,9 @@ export function PaymentModal({
                     type="text"
                     inputMode="numeric"
                     value={formattedCashInput}
-                    onChange={(e) => {
-                      const val = e.target.value
-                        .replace(',', '.')
-                        .replace(/[^0-9.]/g, '');
-                      const parts = val.split('.');
-                      setCashInput(
-                        parts.length > 2
-                          ? `${parts[0]}.${parts.slice(1).join('')}`
-                          : val
-                      );
-                    }}
+                    onChange={(e) =>
+                      setNumericCash(parseRupiah(e.target.value))
+                    }
                     className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-11 pr-4 text-base font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                     placeholder="0"
                   />
@@ -153,10 +146,10 @@ export function PaymentModal({
                   <button
                     key={amt}
                     type="button"
-                    onClick={() => setCashInput(String(amt))}
+                    onClick={() => setNumericCash(amt)}
                     className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
-                    {amt === total ? 'Uang Pas' : formatRupiah(amt)}
+                    {amt === exactCash ? 'Uang Pas' : formatRupiah(amt)}
                   </button>
                 ))}
               </div>

@@ -49,6 +49,7 @@ export default async function Page() {
 
   if (posSession) {
     const cookieHeader = `pos_session=${posSession}`;
+    const fetchedAt = new Date().toISOString();
     try {
       const rbacRes = await fetch(`${API_BASE_URL}/auth/rbac-menu`, {
         headers: { Cookie: cookieHeader },
@@ -117,6 +118,7 @@ export default async function Page() {
             );
 
             initialBoot = {
+              fetchedAt,
               rbac,
               preloadedOutlet: {
                 outletId: singleOutlet.outlet_id,
@@ -126,10 +128,10 @@ export default async function Page() {
               },
             };
           } else {
-            initialBoot = { rbac };
+            initialBoot = { fetchedAt, rbac };
           }
         } else {
-          initialBoot = { rbac };
+          initialBoot = { fetchedAt, rbac };
         }
       }
     } catch {

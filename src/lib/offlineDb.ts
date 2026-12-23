@@ -44,6 +44,7 @@ export interface OutboxOrder {
   status: 'pending' | 'syncing' | 'failed' | 'synced';
   errorMessage?: string;
   attempts: number;
+  retryAt?: number; // epoch ms dari Retry-After (429)
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -102,12 +103,30 @@ async function getRecord<T>(
   });
 }
 
+// false bila sesi server yang sama atau lebih baru sudah pernah disimpan, mis. HTML dari service worker.
+export async function claimBootSnapshot(fetchedAt: string): Promise<boolean> {
+  const last = await getRecord<{ fetchedAt: string }>('session', 'boot');
+  if (last && fetchedAt <= last.fetchedAt) return false;
+  await putRecord('session', { id: 'boot', fetchedAt });
+  return true;
+}
+
 export async function saveSessionCache(rbac: RbacMenuData): Promise<void> {
   await putRecord<CachedSession>('session', {
     id: 'current',
     rbac,
     updatedAt: new Date().toISOString(),
   });
+}
+
+// Sesi yang baru diambil dari API. Waktunya dicatat memakai jam server Next, sumber yang sama dengan
+// initialBoot.fetchedAt, sehingga HTML yang dirender sebelumnya (termasuk precache) tidak menimpanya.
+export async function saveServerSession(rbac: RbacMenuData): Promise<void> {
+  await saveSessionCache(rbac);
+  const res = await fetch('/api/waktu', { cache: 'no-store' });
+  if (!res.ok) return;
+  const { now } = (await res.json()) as { now: string };
+  await claimBootSnapshot(now);
 }
 
 export async function getSessionCache(): Promise<CachedSession | null> {
