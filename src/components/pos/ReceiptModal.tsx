@@ -59,12 +59,11 @@ export function ReceiptModal({ order, outletName, onClose }: ReceiptModalProps) 
                 Meja: {order.tableNumber}
               </p>
             )}
-            {order.customerName &&
-              !/^\[Batal:\s*.+?\]$/.test(order.customerName) && (
-                <p className="mt-0.5 text-xs font-medium text-slate-700 dark:text-slate-200 print:text-black">
-                  Pelanggan: {order.customerName}
-                </p>
-              )}
+            {order.customerName && (
+              <p className="mt-0.5 text-xs font-medium text-slate-700 dark:text-slate-200 print:text-black">
+                Pelanggan: {order.customerName}
+              </p>
+            )}
           </div>
 
           <div className="space-y-2 border-b border-dashed border-slate-300 pb-4 dark:border-slate-700 print:border-black print:pb-2">

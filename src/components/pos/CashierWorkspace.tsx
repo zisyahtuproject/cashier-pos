@@ -69,8 +69,7 @@ import {
 } from '@/lib/offlineDb';
 import {
   itemsToSync,
-  retryAtFrom,
-  syncErrorMessage,
+  syncOutbox as sendOutbox,
   tempOrderNumber,
 } from '@/lib/outbox';
 import { openTicketedStream } from '@/lib/realtime';
@@ -882,67 +881,20 @@ export function CashierWorkspace({
     if (syncingOutbox) return;
     setSyncingOutbox(true);
     try {
-      const current = await getOutboxOrders();
-      const pending = itemsToSync(current, cashierUserId, Date.now());
-      if (pending.length === 0) {
-        setOutboxOrders(current);
-        return;
-      }
-
-      // Order tercatat atas nama pemilik cookie, sedangkan tab lama masih memegang user sebelumnya.
-      let session: RbacMenuData;
-      try {
-        session = await apiFetch<RbacMenuData>('/auth/rbac-menu');
-      } catch (err) {
-        if (handleApiAuthFailure(err)) return;
-        if (err instanceof ApiError && err.status === 429) {
-          await saveOutboxOrder({
-            ...pending[0],
-            retryAt: retryAtFrom(err.retryAfter, Date.now()),
-          });
-          setOutboxOrders(await getOutboxOrders());
-        }
-        return;
-      }
-      if (session.user?.user_id !== cashierUserId) {
-        if (applySession(session)) reloadOutletResources();
-        return;
-      }
-
-      for (const item of pending) {
-        try {
-          await apiFetch('/orders', {
-            method: 'POST',
-            headers: { 'Idempotency-Key': item.idempotencyKey },
-            body: JSON.stringify(item.payload),
-          });
-          await deleteOutboxOrder(item.idempotencyKey);
-        } catch (err) {
-          if (handleApiAuthFailure(err)) return;
-          const isRateLimited = err instanceof ApiError && err.status === 429;
-          const isClientErr =
-            !isRateLimited &&
-            err instanceof ApiError &&
-            err.status >= 400 &&
-            err.status < 500;
-          await saveOutboxOrder({
-            ...item,
-            status: isClientErr ? 'failed' : 'pending',
-            errorMessage: isClientErr
-              ? syncErrorMessage(err.message)
-              : undefined,
-            attempts: item.attempts + 1,
-            retryAt: isRateLimited
-              ? retryAtFrom(err.retryAfter, Date.now())
-              : undefined,
-          });
-          // Batas berlaku per user: item berikutnya juga akan ditolak.
-          if (isRateLimited) break;
-        }
-      }
-
-      const refreshed = await getOutboxOrders();
-      setOutboxOrders(refreshed);
+      await sendOutbox({
+        userId: cashierUserId,
+        store: {
+          list: getOutboxOrders,
+          save: saveOutboxOrder,
+          remove: deleteOutboxOrder,
+        },
+        request: apiFetch,
+        onList: setOutboxOrders,
+        onAuthFailure: handleApiAuthFailure,
+        onOtherSession: (session) => {
+          if (applySession(session)) reloadOutletResources();
+        },
+      });
     } finally {
       setSyncingOutbox(false);
     }
@@ -989,7 +941,7 @@ export function CashierWorkspace({
   // Antrean dari versi lama tidak mencatat pemilik; hanya dikirim bila kasir sengaja mengambilnya.
   const claimOutboxOrder = async (item: OutboxOrder) => {
     const confirmed = window.confirm(
-      `Kirim transaksi offline ${item.tempOrderNumber} atas nama ${cashierUserName || 'Anda'}? Order akan tercatat atas nama Anda.`
+      `Kirim penjualan offline ${item.tempOrderNumber} atas nama ${cashierUserName || 'Anda'}? Order akan tercatat atas nama Anda.`
     );
     if (!confirmed) return;
     await retryOutboxOrder({ ...item, userId: cashierUserId });
@@ -997,7 +949,7 @@ export function CashierWorkspace({
 
   const removeOutboxOrder = async (item: OutboxOrder) => {
     const confirmed = window.confirm(
-      `Hapus transaksi offline ${item.tempOrderNumber}? Penjualan ini belum tersimpan di server dan tidak bisa dipulihkan.`
+      `Hapus penjualan offline ${item.tempOrderNumber}? Penjualan ini belum tersimpan di server dan tidak bisa dipulihkan.`
     );
     if (!confirmed) return;
     await deleteOutboxOrder(item.idempotencyKey);
@@ -1664,7 +1616,7 @@ export function CashierWorkspace({
           await saveOutboxOrder(outboxItem);
         } catch {
           setSubmitOrderError(
-            'Gagal menyimpan transaksi offline ke perangkat. Mohon coba lagi.'
+            'Gagal menyimpan penjualan offline ke perangkat. Mohon coba lagi.'
           );
           return;
         }
@@ -1834,7 +1786,7 @@ export function CashierWorkspace({
               type="button"
               onClick={() => setShowOutbox(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
-              title="Antrean transaksi offline"
+              title="Antrean penjualan offline"
             >
               <CloudOff className="h-4 w-4" />
               <span>{outboxOrders.length}</span>
@@ -2280,7 +2232,7 @@ export function CashierWorkspace({
               Pilih Outlet Penjualan
             </h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Pilih outlet tempat transaksi kasir akan dicatat.
+              Pilih outlet tempat Order kasir akan dicatat.
             </p>
             <div className="mt-4 space-y-2">
               {outlets.map((o) => (
@@ -2306,10 +2258,10 @@ export function CashierWorkspace({
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Riwayat Transaksi
+                  Riwayat Order
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Hari operasional 06.00 – 05.59 ({historyTotalCount} transaksi)
+                  Hari operasional 06.00 – 05.59 ({historyTotalCount} Order)
                 </p>
               </div>
               <button
@@ -2373,7 +2325,7 @@ export function CashierWorkspace({
                 </div>
               ) : historyList.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-400">
-                  Belum ada transaksi
+                  Belum ada Order
                 </p>
               ) : (
                 historyList.map((ord) => (
@@ -2507,7 +2459,7 @@ export function CashierWorkspace({
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Antrean Transaksi Offline
+                  Antrean Penjualan Offline
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Otomatis dikirim ke server saat koneksi kembali
@@ -2525,7 +2477,7 @@ export function CashierWorkspace({
             <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
               {outboxOrders.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-400">
-                  Semua transaksi sudah tersinkron
+                  Semua penjualan sudah tersinkron
                 </p>
               ) : (
                 outboxOrders.map((item) => (
