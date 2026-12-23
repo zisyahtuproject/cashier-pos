@@ -36,3 +36,10 @@ export function tempOrderNumber(now: Date): string {
   const time = `${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
   return `OFF-${date}-${time}`;
 }
+
+// Penolakan server yang pesannya tidak berarti bagi kasir diganti.
+export function syncErrorMessage(message: string): string {
+  return message.includes('client_created_at')
+    ? 'Ditolak server: transaksi lebih dari 7 hari, atau jam perangkat salah. Penjualan tetap tersimpan di sini; hubungi Owner.'
+    : message;
+}

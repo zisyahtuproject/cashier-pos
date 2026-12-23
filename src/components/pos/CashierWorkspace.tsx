@@ -66,11 +66,19 @@ import {
   saveOutletCache,
   saveSessionCache,
 } from '@/lib/offlineDb';
-import { itemsToSync, retryAtFrom, tempOrderNumber } from '@/lib/outbox';
+import {
+  itemsToSync,
+  retryAtFrom,
+  syncErrorMessage,
+  tempOrderNumber,
+} from '@/lib/outbox';
 import { openTicketedStream } from '@/lib/realtime';
 import {
   calculateOfflinePreview,
   formatFeeRateLabel,
+  matchesCart,
+  syncCartPrices,
+  toOfflineSale,
   toOrderPreview,
 } from '@/lib/offlinePricing';
 import { fulfillmentCode } from '@/lib/incoming';
@@ -506,6 +514,11 @@ export function CashierWorkspace({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const previewSeqRef = useRef(0);
+  // Selisih harga yang sudah memicu muat ulang katalog, supaya tidak berulang tanpa henti.
+  const priceReloadRef = useRef('');
+
+  const syncedCart = syncCartPrices(cart, products);
+  if (syncedCart !== cart) setCart(syncedCart);
 
   const selectedOutlet = useMemo(
     () => outlets.find((o) => o.outlet_id === selectedOutletId) || null,
@@ -896,7 +909,7 @@ export function CashierWorkspace({
             ...item,
             status: isClientErr ? 'failed' : 'pending',
             errorMessage: isClientErr
-              ? err.message
+              ? syncErrorMessage(err.message)
               : undefined,
             attempts: item.attempts + 1,
             retryAt: isRateLimited
@@ -1229,7 +1242,14 @@ export function CashierWorkspace({
           }),
         });
         if (seq !== previewSeqRef.current) return;
-        setPreviewData(toOrderPreview(res));
+        const totals = toOrderPreview(res);
+        setPreviewData(totals);
+        // Harga server sudah berubah: muat ulang katalog agar struk offline tetap menjumlah tepat.
+        const mismatch = `${currentPreviewKey}:${totals.subtotal}:${totals.discount_amount}`;
+        if (!matchesCart(totals, cart) && priceReloadRef.current !== mismatch) {
+          priceReloadRef.current = mismatch;
+          reloadOutletResources();
+        }
         setPreviewError(null);
         setIsOfflinePreview(false);
         setPreviewedKey(currentPreviewKey);
@@ -1263,6 +1283,7 @@ export function CashierWorkspace({
     activeCompany,
     loadedOutletId,
     handleApiAuthFailure,
+    reloadOutletResources,
   ]);
 
   // 4. Server History via GET /orders
@@ -1576,15 +1597,24 @@ export function CashierWorkspace({
         const now = new Date();
         const offlineNumber = tempOrderNumber(now);
 
-        const localPreview =
-          previewData ?? calculateOfflinePreview(cart, activeCompany);
-        const offlinePayload = {
-          ...payload,
-          outlet_id: selectedOutlet.outlet_id,
-          tax_percent:
-            localPreview.tax_percent ??
-            (activeCompany?.is_tax ? Number(activeCompany.tax_percent) || 0 : 0),
-        };
+        // Pratinjau yang tampil dipakai selama cocok dengan harga keranjang.
+        const localPreview = matchesCart(previewData, cart)
+          ? previewData
+          : calculateOfflinePreview(cart, activeCompany);
+        if (localPreview.grand_total !== previewData.grand_total) {
+          setPreviewData(localPreview);
+          setIsOfflinePreview(true);
+          setSubmitOrderError(
+            `Total berubah menjadi ${formatRupiah(localPreview.grand_total)}. Periksa uang diterima, lalu tekan Selesaikan lagi.`
+          );
+          return;
+        }
+        const offlinePayload = toOfflineSale(
+          { ...payload, outlet_id: selectedOutlet.outlet_id },
+          cart,
+          localPreview,
+          now.toISOString()
+        );
         const outboxItem: OutboxOrder = {
           idempotencyKey: activeKey,
           tempOrderNumber: offlineNumber,

@@ -1,4 +1,4 @@
-import type { CashierCompany, CartItem, OrderPreview } from '@/types/pos';
+import type { CashierCompany, CartItem, OrderPreview, Product } from '@/types/pos';
 
 // Disalin persis dari api-pos/src/utils/orderPricing.js (priceOrder) & revenueShare.js
 export const SHARE_STEP = 500;
@@ -22,6 +22,16 @@ export function formatFeeRateLabel(feeRate?: string | number | null): string {
   const pct = round2(rate * 100);
   return `Biaya Aplikasi (${pct}%)`;
 }
+
+const unitPriceOf = (product: Product): number =>
+  Number(product.unitPrice ?? product.price ?? 0);
+
+// Diskon per unit tidak negatif dan tidak melebihi harga.
+const unitDiscountOf = (product: Product): number =>
+  Math.min(
+    Math.max(0, Number(product.unitDiscount ?? 0)),
+    unitPriceOf(product)
+  );
 
 // Pratinjau server: tax_percent null berarti tanpa pajak, jadi 0 (bukan persen company tersimpan).
 export function toOrderPreview(
@@ -60,11 +70,8 @@ export function calculateOfflinePreview(
 
   for (const item of cart) {
     const qty = Number(item.quantity) || 0;
-    const unitPrice = Number(item.product.unitPrice ?? item.product.price ?? 0);
-    const discount = Math.min(
-      Math.max(0, Number(item.product.unitDiscount ?? 0)),
-      unitPrice
-    );
+    const unitPrice = unitPriceOf(item.product);
+    const discount = unitDiscountOf(item.product);
     subtotal += unitPrice * qty;
     discountTotal += discount * qty;
     rawShare += round2(unitPrice) * rate * qty;
@@ -85,5 +92,62 @@ export function calculateOfflinePreview(
     system_fee_amount: round2(total - base),
     grand_total: total,
     tax_percent: percent,
+  };
+}
+
+// Harga, diskon, dan nama di keranjang mengikuti katalog terbaru. Array yang sama bila tidak ada perubahan.
+export function syncCartPrices(
+  cart: CartItem[],
+  products: Product[]
+): CartItem[] {
+  const latest = new Map(products.map((p) => [p.id, p]));
+  let changed = false;
+  const next = cart.map((item) => {
+    const product = latest.get(item.product.id);
+    if (
+      !product ||
+      (product.name === item.product.name &&
+        unitPriceOf(product) === unitPriceOf(item.product) &&
+        unitDiscountOf(product) === unitDiscountOf(item.product))
+    ) {
+      return item;
+    }
+    changed = true;
+    return { ...item, product };
+  });
+  return changed ? next : cart;
+}
+
+// false = total dihitung dari harga yang berbeda dengan yang dipegang keranjang.
+export function matchesCart(totals: OrderPreview, cart: CartItem[]): boolean {
+  const local = calculateOfflinePreview(cart, null);
+  return (
+    local.subtotal === totals.subtotal &&
+    local.discount_amount === totals.discount_amount
+  );
+}
+
+// Penjualan offline sesuai struk (ADR-0014): server memakai nilai ini apa adanya.
+export function toOfflineSale(
+  payload: Record<string, unknown>,
+  cart: CartItem[],
+  totals: OrderPreview,
+  createdAt: string
+): Record<string, unknown> {
+  return {
+    ...payload,
+    tax_percent: totals.tax_percent ?? 0,
+    offline: {
+      client_created_at: createdAt,
+      system_fee_amount: totals.system_fee_amount,
+    },
+    items: cart.map((c) => ({
+      product_id: c.product.id,
+      quantity: c.quantity,
+      unit_price: unitPriceOf(c.product),
+      unit_discount: unitDiscountOf(c.product),
+      product_name: c.product.name.slice(0, 150),
+      ...(c.note?.trim() ? { notes: c.note.trim() } : {}),
+    })),
   };
 }
