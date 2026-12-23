@@ -73,6 +73,7 @@ import {
   formatFeeRateLabel,
   toOrderPreview,
 } from '@/lib/offlinePricing';
+import { fulfillmentCode } from '@/lib/incoming';
 
 const BRAND_NAME = 'Zora App';
 const EMPTY_PREVIEW: OrderPreview = {
@@ -263,6 +264,8 @@ function mapServerOrderToSummary(
     orderNumber,
     createdAt,
     outletName,
+    cancelReason:
+      typeof raw.cancel_reason === 'string' ? raw.cancel_reason : null,
     cashierName:
       typeof raw.cashier_name === 'string' ? raw.cashier_name : null,
     customerName:
@@ -489,7 +492,7 @@ export function CashierWorkspace({
   const [showIncoming, setShowIncoming] = useState(false);
   const [incomingOrders, setIncomingOrders] = useState<OrderSummary[]>([]);
   const [incomingFilter, setIncomingFilter] = useState<
-    'Aktif' | 'Semua' | 'Proses' | 'Siap Disajikan' | 'Selesai' | 'Dibatalkan'
+    'Aktif' | 'Semua' | 'Proses' | 'Siap Disajikan'
   >('Aktif');
   const [loadedIncomingOutletId, setLoadedIncomingOutletId] = useState<
     string | null
@@ -498,6 +501,8 @@ export function CashierWorkspace({
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelReasonInput, setCancelReasonInput] = useState('');
+  // Order Pesanan Masuk yang sedang diisi uang diterimanya.
+  const [payingOrder, setPayingOrder] = useState<OrderSummary | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const previewSeqRef = useRef(0);
@@ -526,6 +531,7 @@ export function CashierWorkspace({
     setSelectedOutletId('');
     setShowOutletPicker(true);
     setShowPayment(false);
+    setPayingOrder(null);
     setCart([]);
     setCustomerName('');
     setSelectedTableId('');
@@ -634,12 +640,10 @@ export function CashierWorkspace({
     (
       ord: OrderSummary
     ): 'Proses' | 'Siap Disajikan' | 'Selesai' | 'Dibatalkan' => {
-      const code = ord.fulfillmentStatusCode;
-      if (!code) return 'Proses';
-      const matched = fulfillmentStatuses.find(
-        (s) => s.lookup_item_id === code || s.lookup_string === code
+      const norm = fulfillmentCode(
+        ord.fulfillmentStatusCode,
+        fulfillmentStatuses
       );
-      const norm = matched?.lookup_string || code;
       if (norm === 'FUL_SERVED') return 'Siap Disajikan';
       if (norm === 'FUL_COMPLETED') return 'Selesai';
       if (norm === 'FUL_CANCELLED') return 'Dibatalkan';
@@ -757,24 +761,51 @@ export function CashierWorkspace({
     };
   }, [handleApiAuthFailure, applySession, reloadOutletResources]);
 
-  const handleConfirmIncomingOrder = async (ord: OrderSummary) => {
-    setConfirmingOrderId(ord.id);
+  const isOrderPaid = (ord: OrderSummary) =>
+    ord.paymentStatusCode === 'PAY_PAID' ||
+    Boolean(paidStatusId && ord.paymentStatusCode === paidStatusId);
+
+  const openIncomingPayment = (ord: OrderSummary) => {
+    setIncomingError(null);
+    setPayingOrder(ord);
+  };
+
+  // /pay sekaligus menandai Completed: struk tidak perlu memanggil /complete saat ditutup.
+  const showCompletedReceipt = (order: OrderSummary) => {
+    setActiveReceipt({
+      order: {
+        ...order,
+        paymentStatusCode: 'PAY_PAID',
+        fulfillmentStatusCode: 'FUL_COMPLETED',
+      },
+      completeOnCloseId: null,
+    });
+    setShowIncoming(false);
+  };
+
+  const handlePayIncomingOrder = async (
+    method: PaymentMethod,
+    amountPaid: number
+  ) => {
+    if (!payingOrder) return;
+    setConfirmingOrderId(payingOrder.id);
     setIncomingError(null);
     try {
-      await apiFetch(`/orders/${encodeURIComponent(ord.id)}/pay`, {
+      await apiFetch(`/orders/${encodeURIComponent(payingOrder.id)}/pay`, {
         method: 'POST',
         body: JSON.stringify({
-          payment_method: 'cash',
-          amount_paid: ord.total,
+          payment_method: method,
+          amount_paid: amountPaid,
         }),
       });
       await loadIncomingOrders();
-      // PUT di atas sudah menandai Completed: struk tidak perlu memanggil /complete saat ditutup.
-      setActiveReceipt({
-        order: { ...ord, paymentStatusCode: 'PAY_PAID', fulfillmentStatusCode: 'FUL_COMPLETED' },
-        completeOnCloseId: null,
+      setPayingOrder(null);
+      showCompletedReceipt({
+        ...payingOrder,
+        paymentMethod: resolvePaymentLabel(method, paymentMethods),
+        amountPaid,
+        change: Math.max(0, amountPaid - payingOrder.total),
       });
-      setShowIncoming(false);
     } catch (err) {
       if (handleApiAuthFailure(err)) return;
       setIncomingError(
@@ -790,26 +821,17 @@ export function CashierWorkspace({
     targetCode: 'FUL_PREPARING' | 'FUL_SERVED' | 'FUL_COMPLETED' | 'FUL_CANCELLED',
     cancelReason?: string
   ) => {
+    if (targetCode === 'FUL_COMPLETED' && !isOrderPaid(ord)) {
+      openIncomingPayment(ord);
+      return;
+    }
     setConfirmingOrderId(ord.id);
     setIncomingError(null);
     try {
       if (targetCode === 'FUL_COMPLETED') {
-        const isPaid =
-          ord.paymentStatusCode === 'PAY_PAID' ||
-          (paidStatusId && ord.paymentStatusCode === paidStatusId);
-        if (isPaid) {
-          await apiFetch(`/orders/${encodeURIComponent(ord.id)}/complete`, {
-            method: 'POST',
-          });
-        } else {
-          await apiFetch(`/orders/${encodeURIComponent(ord.id)}/pay`, {
-            method: 'POST',
-            body: JSON.stringify({
-              payment_method: 'cash',
-              amount_paid: ord.total,
-            }),
-          });
-        }
+        await apiFetch(`/orders/${encodeURIComponent(ord.id)}/complete`, {
+          method: 'POST',
+        });
       } else {
         const trimmedReason = cancelReason?.trim();
         await apiFetch(`/orders/${encodeURIComponent(ord.id)}/fulfillment`, {
@@ -825,17 +847,7 @@ export function CashierWorkspace({
       setCancellingOrderId(null);
       setCancelReasonInput('');
       await loadIncomingOrders();
-      if (targetCode === 'FUL_COMPLETED') {
-        setActiveReceipt({
-          order: {
-            ...ord,
-            paymentStatusCode: 'PAY_PAID',
-            fulfillmentStatusCode: 'FUL_COMPLETED',
-          },
-          completeOnCloseId: null,
-        });
-        setShowIncoming(false);
-      }
+      if (targetCode === 'FUL_COMPLETED') showCompletedReceipt(ord);
     } catch (err) {
       if (handleApiAuthFailure(err)) return;
       setIncomingError(
@@ -1382,11 +1394,21 @@ export function CashierWorkspace({
       if (e.key === '/' && !isInput) {
         e.preventDefault();
         searchInputRef.current?.focus();
-      } else if (e.key === 'F2' && canOpenPayment && !showPayment) {
+      } else if (
+        e.key === 'F2' &&
+        canOpenPayment &&
+        !showPayment &&
+        !payingOrder
+      ) {
         e.preventDefault();
         openPaymentModal();
-      } else if (e.key === 'Escape' && !submittingOrder) {
+      } else if (
+        e.key === 'Escape' &&
+        !submittingOrder &&
+        !confirmingOrderId
+      ) {
         setShowPayment(false);
+        setPayingOrder(null);
         setShowHistory(false);
         closeReceipt();
       }
@@ -1396,7 +1418,9 @@ export function CashierWorkspace({
   }, [
     canOpenPayment,
     showPayment,
+    payingOrder,
     submittingOrder,
+    confirmingOrderId,
     openPaymentModal,
     closeReceipt,
   ]);
@@ -1766,23 +1790,25 @@ export function CashierWorkspace({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setIncomingError(null);
-              setShowIncoming(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            title="Pesanan Masuk dari Order Online/Meja"
-          >
-            <Bell className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-            <span className="hidden sm:inline">Pesanan Masuk</span>
-            {activeIncomingOrders.length > 0 && (
-              <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                {activeIncomingOrders.length}
-              </span>
-            )}
-          </button>
+          {(selectedOutlet?.has_tables || activeIncomingOrders.length > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                setIncomingError(null);
+                setShowIncoming(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              title="Pesanan Masuk dari Order Online/Meja"
+            >
+              <Bell className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <span className="hidden sm:inline">Pesanan Masuk</span>
+              {activeIncomingOrders.length > 0 && (
+                <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {activeIncomingOrders.length}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -2304,6 +2330,11 @@ export function CashierWorkspace({
                         })}
                         {ord.cashierName ? ` • ${ord.cashierName}` : ''}
                       </p>
+                      {ord.cancelReason && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          Dibatalkan: {ord.cancelReason}
+                        </p>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
                       <span className="text-sm font-bold text-blue-600 dark:text-blue-400">
@@ -2362,6 +2393,19 @@ export function CashierWorkspace({
             if (!submittingOrder) setShowPayment(false);
           }}
           onConfirm={handlePaymentConfirm}
+        />
+      )}
+
+      {payingOrder && (
+        <PaymentModal
+          key={payingOrder.id}
+          total={payingOrder.total}
+          isSubmitting={confirmingOrderId === payingOrder.id}
+          errorMessage={incomingError}
+          onClose={() => {
+            if (!confirmingOrderId) setPayingOrder(null);
+          }}
+          onConfirm={handlePayIncomingOrder}
         />
       )}
 
@@ -2484,7 +2528,7 @@ export function CashierWorkspace({
       )}
 
       {/* Incoming Orders Modal */}
-      {showIncoming && !activeReceipt && (
+      {showIncoming && !activeReceipt && !payingOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
           <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
@@ -2513,8 +2557,6 @@ export function CashierWorkspace({
                     'Semua',
                     'Proses',
                     'Siap Disajikan',
-                    'Selesai',
-                    'Dibatalkan',
                   ] as const
                 ).map((tab) => (
                   <button
@@ -2550,26 +2592,12 @@ export function CashierWorkspace({
                 </p>
               ) : (
                 filteredIncomingOrders.map((ord) => {
-                  const isPaid =
-                    ord.paymentStatusCode === 'PAY_PAID' ||
-                    (paidStatusId && ord.paymentStatusCode === paidStatusId);
+                  const isPaid = isOrderPaid(ord);
                   const fLabel = resolveOrderFulfillmentLabel(ord);
-                  const currentCode =
-                    fLabel === 'Siap Disajikan'
-                      ? 'FUL_SERVED'
-                      : fLabel === 'Selesai'
-                        ? 'FUL_COMPLETED'
-                        : fLabel === 'Dibatalkan'
-                          ? 'FUL_CANCELLED'
-                          : 'FUL_PREPARING';
-                  const cancelMatch =
-                    typeof ord.customerName === 'string'
-                      ? ord.customerName.match(/^\[Batal:\s*(.+?)\]$/)
-                      : null;
-                  const cleanCustomerName = cancelMatch
-                    ? null
-                    : ord.customerName;
-                  const cancelReasonText = cancelMatch ? cancelMatch[1] : null;
+                  const currentCode = fulfillmentCode(
+                    ord.fulfillmentStatusCode,
+                    fulfillmentStatuses
+                  );
                   return (
                     <div
                       key={ord.id}
@@ -2580,7 +2608,7 @@ export function CashierWorkspace({
                           <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                             {ord.orderNumber}
                             {ord.tableNumber ? ` • Meja ${ord.tableNumber}` : ''}
-                            {cleanCustomerName ? ` — ${cleanCustomerName}` : ''}
+                            {ord.customerName ? ` — ${ord.customerName}` : ''}
                           </p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
@@ -2614,12 +2642,10 @@ export function CashierWorkspace({
                           <button
                             type="button"
                             disabled={confirmingOrderId === ord.id}
-                            onClick={() => void handleConfirmIncomingOrder(ord)}
+                            onClick={() => openIncomingPayment(ord)}
                             className="shrink-0 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                           >
-                            {confirmingOrderId === ord.id
-                              ? 'Memproses...'
-                              : 'Terima & Lunas'}
+                            Terima &amp; Lunas
                           </button>
                         )}
                       </div>
@@ -2652,9 +2678,9 @@ export function CashierWorkspace({
                         </div>
                       )}
 
-                      {cancelReasonText && (
+                      {ord.cancelReason && (
                         <p className="rounded-lg border border-rose-200/80 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                          Alasan pembatalan: {cancelReasonText}
+                          Alasan pembatalan: {ord.cancelReason}
                         </p>
                       )}
 
@@ -2703,7 +2729,7 @@ export function CashierWorkspace({
                             type="text"
                             value={cancelReasonInput}
                             onChange={(e) => setCancelReasonInput(e.target.value)}
-                            maxLength={85}
+                            maxLength={200}
                             placeholder="Masukkan alasan pembatalan (wajib)..."
                             className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-rose-400 dark:border-rose-800 dark:bg-slate-900 dark:text-slate-100"
                           />
