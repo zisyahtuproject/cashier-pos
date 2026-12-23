@@ -1,15 +1,19 @@
 import type { CashierCompany, CartItem, OrderPreview } from '@/types/pos';
 
-// Disalin persis dari api-pos/src/utils/orderPricing.js & revenueShare.js
+// Disalin persis dari api-pos/src/utils/orderPricing.js (priceOrder) & revenueShare.js
 export const SHARE_STEP = 500;
 
 export const round2 = (n: number): number =>
   Math.round(Number((n * 100).toPrecision(12))) / 100;
 
-export const roundShare = (raw: number): number => {
-  const value = round2(Number(raw) || 0);
-  if (value <= 0) return 0;
-  return Math.max(SHARE_STEP, Math.floor(value / SHARE_STEP + 0.5) * SHARE_STEP);
+// Biaya aplikasi tidak berdiri sendiri: total dibulatkan ke 500 terdekat (tengah naik), selalu di atas dasar.
+const roundTotal = (base: number, rawShare: number): number => {
+  if (rawShare <= 0) return base;
+  const total =
+    Math.floor(round2(base + rawShare) / SHARE_STEP + 0.5) * SHARE_STEP;
+  return total > base
+    ? total
+    : (Math.floor(base / SHARE_STEP) + 1) * SHARE_STEP;
 };
 
 export function formatFeeRateLabel(feeRate?: string | number | null): string {
@@ -57,22 +61,29 @@ export function calculateOfflinePreview(
   for (const item of cart) {
     const qty = Number(item.quantity) || 0;
     const unitPrice = Number(item.product.unitPrice ?? item.product.price ?? 0);
-    const discount = Number(item.product.unitDiscount ?? 0);
+    const discount = Math.min(
+      Math.max(0, Number(item.product.unitDiscount ?? 0)),
+      unitPrice
+    );
     subtotal += unitPrice * qty;
     discountTotal += discount * qty;
-    rawShare += unitPrice * rate * qty;
+    rawShare += round2(unitPrice) * rate * qty;
   }
 
   const net = subtotal - discountTotal;
-  const tax = percent ? round2((net * percent) / 100) : 0;
-  const fee = roundShare(rawShare);
+  // Pecahan pajak dibuang; pembulatan 6 desimal dulu supaya galat float tidak mengubah 1683 menjadi 1682.
+  const tax = percent
+    ? Math.floor(Math.round(((net * percent) / 100) * 1e6) / 1e6)
+    : 0;
+  const base = round2(net + tax);
+  const total = roundTotal(base, rawShare);
 
   return {
     subtotal: round2(subtotal),
     discount_amount: round2(discountTotal),
     tax_amount: tax,
-    system_fee_amount: fee,
-    grand_total: round2(net + tax + fee),
+    system_fee_amount: round2(total - base),
+    grand_total: total,
     tax_percent: percent,
   };
 }
