@@ -64,6 +64,7 @@ import {
   getSessionCache,
   saveOutboxOrder,
   saveOutletCache,
+  saveServerSession,
   saveSessionCache,
 } from '@/lib/offlineDb';
 import {
@@ -747,7 +748,7 @@ export function CashierWorkspace({
         if (stopped || !rbac) return;
         const changed = applySession(rbac);
         if (changed || forceReload) reloadOutletResources();
-        void saveSessionCache(rbac).catch(() => {});
+        void saveServerSession(rbac).catch(() => {});
       } catch (err) {
         handleApiAuthFailure(err);
       }
@@ -1019,7 +1020,7 @@ export function CashierWorkspace({
         if (!active) return;
         const userOutlets = Array.isArray(rbac.outlets) ? rbac.outlets : [];
         applySession(rbac);
-        void saveSessionCache(rbac).catch(() => {});
+        void saveServerSession(rbac).catch(() => {});
 
         if (userOutlets.length === 1) {
           setSelectedOutletId(userOutlets[0].outlet_id);
