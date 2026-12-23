@@ -985,6 +985,15 @@ export function CashierWorkspace({
     await syncOutbox();
   };
 
+  // Antrean dari versi lama tidak mencatat pemilik; hanya dikirim bila kasir sengaja mengambilnya.
+  const claimOutboxOrder = async (item: OutboxOrder) => {
+    const confirmed = window.confirm(
+      `Kirim transaksi offline ${item.tempOrderNumber} atas nama ${cashierUserName || 'Anda'}? Order akan tercatat atas nama Anda.`
+    );
+    if (!confirmed) return;
+    await retryOutboxOrder({ ...item, userId: cashierUserId });
+  };
+
   const removeOutboxOrder = async (item: OutboxOrder) => {
     const confirmed = window.confirm(
       `Hapus transaksi offline ${item.tempOrderNumber}? Penjualan ini belum tersimpan di server dan tidak bisa dipulihkan.`
@@ -2555,6 +2564,16 @@ export function CashierWorkspace({
                       </p>
                     )}
                     <div className="mt-2.5 flex justify-end gap-2">
+                      {!item.userId && cashierUserId && (
+                        <button
+                          type="button"
+                          disabled={syncingOutbox}
+                          onClick={() => void claimOutboxOrder(item)}
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:border-slate-700 dark:text-blue-400"
+                        >
+                          Kirim atas nama saya
+                        </button>
+                      )}
                       {item.status === 'failed' &&
                         item.userId === cashierUserId && (
                           <button
