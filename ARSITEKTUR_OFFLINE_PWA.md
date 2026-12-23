@@ -54,7 +54,7 @@ Di dalam browser, `src/lib/offlineDb.ts` mengelola 5 *object store*:
 
 ### Alur Saat Online vs Offline
 
-- **Saat Online**: Setiap kali `CashierWorkspace.tsx` berhasil memuat sesi & katalog dari `api-pos`, snapshot terbaru langsung disimpan ke IndexedDB (`session`, `catalog`, `options`, `tables`). Data dari HTML tersimpan (service worker) tidak menimpa simpanan yang lebih baru; layar memakai simpanan IndexedDB.
+- **Saat Online**: Setiap kali `CashierWorkspace.tsx` berhasil memuat sesi & katalog dari `api-pos`, snapshot terbaru langsung disimpan ke IndexedDB (`session`, `catalog`, `options`, `tables`). Data dari HTML tersimpan (service worker) tidak menimpa simpanan yang lebih baru; layar memakai simpanan IndexedDB. Umur data dibandingkan memakai jam server Next (`/api/waktu`), bukan jam perangkat.
 - **Saat Offline / `api-pos` Tidak Terjangkau (`Failed to fetch`)**:
   - Jika aplikasi dibuka/di-refresh saat offline, `CashierWorkspace.tsx` mendeteksi error jaringan (`!(err instanceof ApiError)`) dan otomatis memuat sesi serta katalog terakhir dari IndexedDB.
   - Halaman kasir tetap terbuka normal dengan seluruh produk terakhir.
@@ -84,7 +84,7 @@ Di UI keranjang muncul keterangan *"Mode Offline — estimasi dihitung di perang
    - Ikon antrean kuning di header menunjukkan jumlah transaksi yang menunggu.
 3. **Sinkronisasi (`syncOutbox`)**:
    - Berjalan saat browser memicu event `online`, dan dicek setiap **5 detik** selama ada item `pending` milik kasir yang login dan `navigator.onLine === true`.
-   - Hanya mengirim item milik kasir yang sesinya sedang aktif (dicek ke `/auth/rbac-menu`). Item kasir lain tetap di antrean sampai pemiliknya login; item tanpa `userId` tidak dikirim.
+   - Hanya mengirim item milik kasir yang sesinya sedang aktif (dicek ke `/auth/rbac-menu`). Item kasir lain tetap di antrean sampai pemiliknya login; item tanpa `userId` (antrean versi lama) hanya dikirim lewat tombol **Kirim atas nama saya** dengan konfirmasi.
    - Memakai **`Idempotency-Key` yang sama**, sehingga tidak ada Order ganda.
    - **Sukses (`201`)**: item dihapus dari `outbox`.
    - **`401`**: kasir diarahkan login ulang tanpa menghapus `outbox`.
