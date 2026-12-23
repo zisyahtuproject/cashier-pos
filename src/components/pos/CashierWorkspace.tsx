@@ -480,7 +480,9 @@ export function CashierWorkspace({
   const [incomingFilter, setIncomingFilter] = useState<
     'Aktif' | 'Semua' | 'Proses' | 'Siap Disajikan' | 'Selesai' | 'Dibatalkan'
   >('Aktif');
-  const [incomingLoading, setIncomingLoading] = useState(false);
+  const [loadedIncomingOutletId, setLoadedIncomingOutletId] = useState<
+    string | null
+  >(null);
   const [incomingError, setIncomingError] = useState<string | null>(null);
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
@@ -584,65 +586,33 @@ export function CashierWorkspace({
     [fulfillmentStatuses]
   );
 
-  const ensureFulfillmentLookupId = useCallback(
-    async (
-      targetCode:
-        | 'FUL_PREPARING'
-        | 'FUL_SERVED'
-        | 'FUL_COMPLETED'
-        | 'FUL_CANCELLED'
-    ): Promise<string | undefined> => {
-      const existing = fulfillmentStatuses.find(
-        (s) => s.lookup_string === targetCode
-      )?.lookup_item_id;
-      if (existing) return existing;
-      const qs = outletParam
-        ? `?outlet_id=${encodeURIComponent(outletParam)}`
-        : '';
-      const optsRes = await apiFetch<OrderOptionsData>(`/orders/options${qs}`);
-      const freshList = Array.isArray(optsRes?.fulfillment_statuses)
-        ? optsRes.fulfillment_statuses
-        : [];
-      if (freshList.length > 0) {
-        setFulfillmentStatuses(freshList);
-      }
-      return freshList.find((s) => s.lookup_string === targetCode)
-        ?.lookup_item_id;
-    },
-    [fulfillmentStatuses, outletParam]
+  // Spinner diturunkan dari outlet yang sudah termuat, supaya effect tidak setState secara sinkron.
+  const incomingLoading = Boolean(
+    selectedOutlet && loadedIncomingOutletId !== selectedOutlet.outlet_id
   );
 
-  const loadIncomingOrders = useCallback(
-    async (silent = false) => {
-      if (!selectedOutlet) return;
-      if (!silent) setIncomingLoading(true);
-      try {
-        const params = new URLSearchParams();
-        params.set('outlet_id', selectedOutlet.outlet_id);
-        params.set('is_cashier_order', 'false');
-        params.set(
-          'fulfillment_status',
-          'FUL_PENDING,FUL_PREPARING,FUL_SERVED'
-        );
-        params.set('sort', 'oldest');
-        params.set('limit', '50');
-        const tz =
-          Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
-        params.set('tz', tz);
-        const raw = await apiFetch<unknown>(`/orders?${params.toString()}`);
+  const loadIncomingOrders = useCallback(() => {
+    if (!selectedOutlet) return Promise.resolve();
+    const params = new URLSearchParams();
+    params.set('outlet_id', selectedOutlet.outlet_id);
+    params.set('is_cashier_order', 'false');
+    params.set('fulfillment_status', 'FUL_PENDING,FUL_PREPARING,FUL_SERVED');
+    params.set('sort', 'oldest');
+    params.set('limit', '50');
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
+    params.set('tz', tz);
+    return apiFetch<unknown>(`/orders?${params.toString()}`)
+      .then((raw) => {
         const { rows } = extractOrdersResponse(raw, 1, 50);
-        const mapped = rows.map((r) =>
-          mapServerOrderToSummary(r, tables, paymentMethods)
+        setIncomingOrders(
+          rows.map((r) => mapServerOrderToSummary(r, tables, paymentMethods))
         );
-        setIncomingOrders(mapped);
-      } catch {
+      })
+      .catch(() => {
         // ignore if offline
-      } finally {
-        if (!silent) setIncomingLoading(false);
-      }
-    },
-    [selectedOutlet, tables, paymentMethods]
-  );
+      })
+      .finally(() => setLoadedIncomingOutletId(selectedOutlet.outlet_id));
+  }, [selectedOutlet, tables, paymentMethods]);
 
   const activeIncomingOrders = useMemo(
     () =>
@@ -670,7 +640,7 @@ export function CashierWorkspace({
   useEffect(() => {
     if (!selectedOutlet) return;
     if (!selectedOutlet.has_tables) {
-      void loadIncomingOrders(false);
+      void loadIncomingOrders();
       return;
     }
 
@@ -683,7 +653,7 @@ export function CashierWorkspace({
       source?.close();
       if (stopped) return;
       failures += 1;
-      void loadIncomingOrders(true);
+      void loadIncomingOrders();
       retry = setTimeout(connect, Math.min(2000 * failures, 30000));
     };
 
@@ -703,10 +673,10 @@ export function CashierWorkspace({
         source = new EventSource(`${apiBase}/realtime/orders?${qs}`);
         source.onopen = () => {
           failures = 0;
-          void loadIncomingOrders(true);
+          void loadIncomingOrders();
         };
         source.addEventListener('order.changed', () => {
-          void loadIncomingOrders(true);
+          void loadIncomingOrders();
         });
         source.onerror = reconnect;
       } catch (err) {
@@ -714,7 +684,7 @@ export function CashierWorkspace({
       }
     }
 
-    void loadIncomingOrders(false);
+    void loadIncomingOrders();
     void connect();
     return () => {
       stopped = true;
@@ -797,7 +767,7 @@ export function CashierWorkspace({
           amount_paid: ord.total,
         }),
       });
-      await loadIncomingOrders(true);
+      await loadIncomingOrders();
       // PUT di atas sudah menandai Completed: struk tidak perlu memanggil /complete saat ditutup.
       setActiveReceipt({
         order: { ...ord, paymentStatusCode: 'PAY_PAID', fulfillmentStatusCode: 'FUL_COMPLETED' },
@@ -853,7 +823,7 @@ export function CashierWorkspace({
       }
       setCancellingOrderId(null);
       setCancelReasonInput('');
-      await loadIncomingOrders(true);
+      await loadIncomingOrders();
       if (targetCode === 'FUL_COMPLETED') {
         setActiveReceipt({
           order: {
@@ -1274,6 +1244,8 @@ export function CashierWorkspace({
     currentPreviewKey,
     outletParam,
     cartPreviewPayload,
+    cart,
+    activeCompany,
     handleApiAuthFailure,
   ]);
 
