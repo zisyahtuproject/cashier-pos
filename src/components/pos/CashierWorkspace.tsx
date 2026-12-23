@@ -56,6 +56,7 @@ import {
 } from '@/lib/api';
 import {
   OutboxOrder,
+  claimBootSnapshot,
   deleteOutboxOrder,
   getOutboxOrders,
   getOutletCache,
@@ -64,7 +65,11 @@ import {
   saveOutletCache,
   saveSessionCache,
 } from '@/lib/offlineDb';
-import { calculateOfflinePreview } from '@/lib/offlinePricing';
+import {
+  calculateOfflinePreview,
+  formatFeeRateLabel,
+  toOrderPreview,
+} from '@/lib/offlinePricing';
 
 const BRAND_NAME = 'Zora App';
 const EMPTY_PREVIEW: OrderPreview = {
@@ -76,6 +81,7 @@ const EMPTY_PREVIEW: OrderPreview = {
 };
 
 export interface InitialCashierBoot {
+  fetchedAt: string;
   rbac: RbacMenuData;
   preloadedOutlet?: {
     outletId: string;
@@ -99,14 +105,6 @@ function getThemeSnapshot(): boolean {
 }
 function getThemeServerSnapshot(): boolean {
   return false;
-}
-
-function formatFeeRateLabel(feeRate: string | null | undefined): string {
-  if (!feeRate) return 'Biaya Aplikasi';
-  const num = Number(feeRate);
-  if (Number.isNaN(num) || num <= 0) return 'Biaya Aplikasi';
-  const pct = num < 1 ? Number((num * 100).toFixed(2)) : Number(num.toFixed(2));
-  return `Biaya Aplikasi (${pct}%)`;
 }
 
 function mapRawCatalog(rawCatalog: Record<string, unknown>[]): {
@@ -555,17 +553,23 @@ export function CashierWorkspace({
   // Save preloaded session & outlet snapshot to IndexedDB for offline fallback
   useEffect(() => {
     if (!initialBoot?.rbac) return;
-    void saveSessionCache(initialBoot.rbac).catch(() => {});
-    if (initialBoot.preloadedOutlet) {
-      const mapped = mapRawCatalog(initialBoot.preloadedOutlet.rawCatalog);
-      void saveOutletCache({
-        outletId: initialBoot.preloadedOutlet.outletId,
-        products: mapped.products,
-        categories: mapped.categories,
-        options: initialBoot.preloadedOutlet.options,
-        tables: initialBoot.preloadedOutlet.tables,
-      }).catch(() => {});
-    }
+    const { rbac, preloadedOutlet, fetchedAt } = initialBoot;
+    // HTML tersimpan dari service worker tidak boleh menimpa data yang lebih baru.
+    void claimBootSnapshot(fetchedAt)
+      .then(async (isNew) => {
+        if (!isNew) return;
+        await saveSessionCache(rbac);
+        if (!preloadedOutlet) return;
+        const mapped = mapRawCatalog(preloadedOutlet.rawCatalog);
+        await saveOutletCache({
+          outletId: preloadedOutlet.outletId,
+          products: mapped.products,
+          categories: mapped.categories,
+          options: preloadedOutlet.options,
+          tables: preloadedOutlet.tables,
+        });
+      })
+      .catch(() => {});
   }, [initialBoot]);
 
   const resolveOrderFulfillmentLabel = useCallback(
@@ -1208,13 +1212,7 @@ export function CashierWorkspace({
           }),
         });
         if (seq !== previewSeqRef.current) return;
-        setPreviewData({
-          subtotal: Number(res.subtotal ?? 0),
-          discount_amount: Number(res.discount_amount ?? 0),
-          tax_amount: Number(res.tax_amount ?? 0),
-          system_fee_amount: Number(res.system_fee_amount ?? 0),
-          grand_total: Number(res.grand_total ?? 0),
-        });
+        setPreviewData(toOrderPreview(res));
         setPreviewError(null);
         setIsOfflinePreview(false);
         setPreviewedKey(currentPreviewKey);
@@ -2146,9 +2144,7 @@ export function CashierWorkspace({
               {(preview.system_fee_amount > 0 || activeCompany?.fee_rate) && (
                 <div className="flex justify-between text-slate-500 dark:text-slate-400">
                   <span>
-                    {isOfflinePreview
-                      ? 'Biaya Aplikasi (1%)'
-                      : formatFeeRateLabel(activeCompany?.fee_rate)}
+                    {formatFeeRateLabel(activeCompany?.fee_rate)}
                   </span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {formatRupiah(preview.system_fee_amount)}

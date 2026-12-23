@@ -1,4 +1,4 @@
-import { CashierCompany, CartItem, OrderPreview } from '@/types/pos';
+import type { CashierCompany, CartItem, OrderPreview } from '@/types/pos';
 
 // Disalin persis dari api-pos/src/utils/orderPricing.js & revenueShare.js
 export const SHARE_STEP = 500;
@@ -17,6 +17,20 @@ export function formatFeeRateLabel(feeRate?: string | number | null): string {
   if (rate <= 0) return 'Biaya Aplikasi';
   const pct = round2(rate * 100);
   return `Biaya Aplikasi (${pct}%)`;
+}
+
+// Pratinjau server: tax_percent null berarti tanpa pajak, jadi 0 (bukan persen company tersimpan).
+export function toOrderPreview(
+  res: Partial<Record<keyof OrderPreview, unknown>>
+): OrderPreview {
+  return {
+    subtotal: Number(res.subtotal ?? 0),
+    discount_amount: Number(res.discount_amount ?? 0),
+    tax_amount: Number(res.tax_amount ?? 0),
+    system_fee_amount: Number(res.system_fee_amount ?? 0),
+    grand_total: Number(res.grand_total ?? 0),
+    tax_percent: Number(res.tax_percent ?? 0),
+  };
 }
 
 export function calculateOfflinePreview(

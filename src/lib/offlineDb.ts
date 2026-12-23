@@ -102,6 +102,15 @@ async function getRecord<T>(
   });
 }
 
+// false bila snapshot server ini (atau yang lebih baru) sudah pernah disimpan, mis. HTML dari service worker.
+// shortcut: '/' hasil precache service worker yang belum pernah dijalankan masih dianggap baru; beri versi data bila itu menjadi masalah.
+export async function claimBootSnapshot(fetchedAt: string): Promise<boolean> {
+  const last = await getRecord<{ fetchedAt: string }>('session', 'boot');
+  if (last && fetchedAt <= last.fetchedAt) return false;
+  await putRecord('session', { id: 'boot', fetchedAt });
+  return true;
+}
+
 export async function saveSessionCache(rbac: RbacMenuData): Promise<void> {
   await putRecord<CachedSession>('session', {
     id: 'current',
