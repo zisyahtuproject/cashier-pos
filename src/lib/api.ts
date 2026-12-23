@@ -11,11 +11,17 @@ export class ApiError extends Error {
   code?: string;
   reason?: string;
   body?: unknown;
+  retryAfter?: string | null;
 
   constructor(
     message: string,
     status: number,
-    opts?: { code?: string; reason?: string; body?: unknown }
+    opts?: {
+      code?: string;
+      reason?: string;
+      body?: unknown;
+      retryAfter?: string | null;
+    }
   ) {
     super(message);
     this.name = 'ApiError';
@@ -23,6 +29,7 @@ export class ApiError extends Error {
     this.code = opts?.code;
     this.reason = opts?.reason;
     this.body = opts?.body;
+    this.retryAfter = opts?.retryAfter;
   }
 }
 
@@ -93,7 +100,14 @@ export async function apiFetch<T>(
       (body && typeof body.message === 'string' && body.message) ||
       `Terjadi kesalahan (${res.status})`;
 
-    throw new ApiError(message, res.status, { code, reason, body });
+    const retryAfter = res.headers.get('Retry-After');
+
+    throw new ApiError(message, res.status, {
+      code,
+      reason,
+      body,
+      retryAfter,
+    });
   }
 
   if (body && typeof body === 'object' && 'data' in body) {

@@ -65,6 +65,7 @@ import {
   saveOutletCache,
   saveSessionCache,
 } from '@/lib/offlineDb';
+import { itemsToSync, retryAtFrom, tempOrderNumber } from '@/lib/outbox';
 import {
   calculateOfflinePreview,
   formatFeeRateLabel,
@@ -378,6 +379,9 @@ export function CashierWorkspace({
       initialBoot?.rbac.user?.name ||
       initialBoot?.rbac.user?.email ||
       ''
+  );
+  const [cashierUserId, setCashierUserId] = useState<string>(
+    initialBoot?.rbac.user?.user_id || ''
   );
   const [outlets, setOutlets] = useState<CashierOutlet[]>(initialOutlets);
   const [companies, setCompanies] =
@@ -708,6 +712,7 @@ export function CashierWorkspace({
       try {
         const rbac = await apiFetch<RbacMenuData>('/auth/rbac-menu');
         if (stopped || !rbac) return;
+        setCashierUserId(rbac.user?.user_id || '');
         setOutlets(Array.isArray(rbac.outlets) ? rbac.outlets : []);
         setCompanies(Array.isArray(rbac.companies) ? rbac.companies : []);
         void saveSessionCache(rbac).catch(() => {});
@@ -861,9 +866,7 @@ export function CashierWorkspace({
     setSyncingOutbox(true);
     try {
       const current = await getOutboxOrders();
-      const pending = current.filter(
-        (o) => o.status === 'pending' || o.status === 'failed'
-      );
+      const pending = itemsToSync(current, cashierUserId, Date.now());
       if (pending.length === 0) {
         setOutboxOrders(current);
         return;
@@ -879,8 +882,12 @@ export function CashierWorkspace({
           await deleteOutboxOrder(item.idempotencyKey);
         } catch (err) {
           if (handleApiAuthFailure(err)) return;
+          const isRateLimited = err instanceof ApiError && err.status === 429;
           const isClientErr =
-            err instanceof ApiError && err.status >= 400 && err.status < 500;
+            !isRateLimited &&
+            err instanceof ApiError &&
+            err.status >= 400 &&
+            err.status < 500;
           await saveOutboxOrder({
             ...item,
             status: isClientErr ? 'failed' : 'pending',
@@ -888,7 +895,12 @@ export function CashierWorkspace({
               ? err.message
               : undefined,
             attempts: item.attempts + 1,
+            retryAt: isRateLimited
+              ? retryAtFrom(err.retryAfter, Date.now())
+              : undefined,
           });
+          // Batas berlaku per user: item berikutnya juga akan ditolak.
+          if (isRateLimited) break;
         }
       }
 
@@ -897,7 +909,7 @@ export function CashierWorkspace({
     } finally {
       setSyncingOutbox(false);
     }
-  }, [syncingOutbox, handleApiAuthFailure]);
+  }, [syncingOutbox, cashierUserId, handleApiAuthFailure]);
 
   // Auto-sync on window 'online' event and every 30s when there are pending items
   useEffect(() => {
@@ -906,7 +918,10 @@ export function CashierWorkspace({
     };
     window.addEventListener('online', onOnline);
     const interval = setInterval(() => {
-      if (navigator.onLine && outboxOrders.some((o) => o.status === 'pending')) {
+      if (
+        navigator.onLine &&
+        itemsToSync(outboxOrders, cashierUserId, Date.now()).length > 0
+      ) {
         void syncOutbox();
       }
     }, 5000);
@@ -914,7 +929,28 @@ export function CashierWorkspace({
       window.removeEventListener('online', onOnline);
       clearInterval(interval);
     };
-  }, [outboxOrders, syncOutbox]);
+  }, [outboxOrders, cashierUserId, syncOutbox]);
+
+  // Idempotency-Key tetap sama, jadi server tidak membuat Order ganda.
+  const retryOutboxOrder = async (item: OutboxOrder) => {
+    await saveOutboxOrder({
+      ...item,
+      status: 'pending',
+      errorMessage: undefined,
+      retryAt: undefined,
+    });
+    setOutboxOrders(await getOutboxOrders());
+    await syncOutbox();
+  };
+
+  const removeOutboxOrder = async (item: OutboxOrder) => {
+    const confirmed = window.confirm(
+      `Hapus transaksi offline ${item.tempOrderNumber}? Penjualan ini belum tersimpan di server dan tidak bisa dipulihkan.`
+    );
+    if (!confirmed) return;
+    await deleteOutboxOrder(item.idempotencyKey);
+    setOutboxOrders(await getOutboxOrders());
+  };
 
   // 1. Check session & outlets via GET /auth/rbac-menu (only when not server-preloaded or on manual retry)
   const retryInitializeSession = () => {
@@ -937,6 +973,7 @@ export function CashierWorkspace({
 
         setOutlets(userOutlets);
         setCompanies(userCompanies);
+        setCashierUserId(rbac.user?.user_id || '');
         setCashierUserName(
           rbac.user?.full_name || rbac.user?.name || rbac.user?.email || ''
         );
@@ -973,6 +1010,7 @@ export function CashierWorkspace({
               : [];
             setOutlets(userOutlets);
             setCompanies(userCompanies);
+            setCashierUserId(cached.rbac.user?.user_id || '');
             setCashierUserName(
               cached.rbac.user?.full_name ||
                 cached.rbac.user?.name ||
@@ -1544,9 +1582,7 @@ export function CashierWorkspace({
       const isNetworkError = !(err instanceof ApiError);
       if (isNetworkError && paymentMethod === 'cash') {
         const now = new Date();
-        const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-        const seqPart = String(outboxOrders.length + 1).padStart(4, '0');
-        const tempOrderNumber = `OFF-${datePart}-${seqPart}`;
+        const offlineNumber = tempOrderNumber(now);
 
         const localPreview =
           previewData ?? calculateOfflinePreview(cart, activeCompany);
@@ -1559,8 +1595,9 @@ export function CashierWorkspace({
         };
         const outboxItem: OutboxOrder = {
           idempotencyKey: activeKey,
-          tempOrderNumber,
+          tempOrderNumber: offlineNumber,
           outletId: selectedOutlet.outlet_id,
+          userId: cashierUserId || undefined,
           payload: offlinePayload,
           clientCreatedAt: now.toISOString(),
           status: 'pending',
@@ -1578,7 +1615,7 @@ export function CashierWorkspace({
         setOutboxOrders(updatedOutbox);
         const offlineSummary: OrderSummary = {
           id: activeKey,
-          orderNumber: tempOrderNumber,
+          orderNumber: offlineNumber,
           createdAt: now.toISOString(),
           outletName: selectedOutlet.outlet_name,
           cashierName: cashierUserName || null,
@@ -2438,19 +2475,33 @@ export function CashierWorkspace({
                         {item.status === 'failed' ? 'Gagal Sinkron' : 'Menunggu'}
                       </span>
                     </div>
+                    {(!item.userId || item.userId !== cashierUserId) && (
+                      <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.userId
+                          ? 'Milik kasir lain, terkirim saat kasir itu login'
+                          : 'Pemilik tidak diketahui, tidak dikirim otomatis'}
+                      </p>
+                    )}
                     {item.status === 'failed' && item.errorMessage && (
                       <p className="mt-1.5 text-[11px] text-rose-600 dark:text-rose-400">
                         {item.errorMessage}
                       </p>
                     )}
                     <div className="mt-2.5 flex justify-end gap-2">
+                      {item.status === 'failed' &&
+                        item.userId === cashierUserId && (
+                          <button
+                            type="button"
+                            disabled={syncingOutbox}
+                            onClick={() => void retryOutboxOrder(item)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:border-slate-700 dark:text-blue-400"
+                          >
+                            Coba lagi
+                          </button>
+                        )}
                       <button
                         type="button"
-                        onClick={async () => {
-                          await deleteOutboxOrder(item.idempotencyKey);
-                          const refreshed = await getOutboxOrders();
-                          setOutboxOrders(refreshed);
-                        }}
+                        onClick={() => void removeOutboxOrder(item)}
                         className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-400"
                       >
                         Hapus

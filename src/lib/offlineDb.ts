@@ -44,6 +44,7 @@ export interface OutboxOrder {
   status: 'pending' | 'syncing' | 'failed' | 'synced';
   errorMessage?: string;
   attempts: number;
+  retryAt?: number; // epoch ms dari Retry-After (429)
 }
 
 function openDb(): Promise<IDBDatabase> {
