@@ -500,7 +500,7 @@ export function CashierWorkspace({
   const [showIncoming, setShowIncoming] = useState(false);
   const [incomingOrders, setIncomingOrders] = useState<OrderSummary[]>([]);
   const [incomingFilter, setIncomingFilter] = useState<
-    'Aktif' | 'Semua' | 'Proses' | 'Siap Disajikan'
+    'Aktif' | 'Proses' | 'Siap Disajikan'
   >('Aktif');
   const [loadedIncomingOutletId, setLoadedIncomingOutletId] = useState<
     string | null
@@ -703,7 +703,6 @@ export function CashierWorkspace({
   );
 
   const filteredIncomingOrders = useMemo(() => {
-    if (incomingFilter === 'Semua') return incomingOrders;
     if (incomingFilter === 'Aktif') return activeIncomingOrders;
     return incomingOrders.filter(
       (o) => resolveOrderFulfillmentLabel(o) === incomingFilter
@@ -2610,7 +2609,6 @@ export function CashierWorkspace({
                 {(
                   [
                     'Aktif',
-                    'Semua',
                     'Proses',
                     'Siap Disajikan',
                   ] as const

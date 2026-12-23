@@ -10,7 +10,7 @@ Semua data di daftar kebutuhan sudah tersedia. Kontraknya berbeda di empat hal:
 | Kebutuhan di daftar | Di api-pos | Alasan |
 |---|---|---|
 | Produk dari `GET /products` | `GET /orders/catalog?outlet_id=` | Kasir tidak punya izin `products`. `/products` memuat resep dan harga semua outlet. Katalog hanya berisi yang perlu dijual di satu outlet. |
-| Client mengirim nomor, total, harga per item | Server yang menghitung | Harga yang ditagih selalu sama dengan katalog, dan client tidak bisa mengubah harga. Nilai dari client diabaikan. |
+| Client mengirim nomor, total, harga per item | Server yang menghitung | Harga yang ditagih sama dengan katalog. Kecuali penjualan offline: nilai struk dikirim di `offline` dan selisihnya dicatat (ADR-0014). |
 | `payment_method`, item, meja | Ditambah Status bayar dan uang diterima | Kasir hanya membuat Order yang langsung Paid. Order tunai wajib mencatat uang diterima untuk kembalian di struk. |
 | Memilih outlet | `outlet_id` boleh dikosongkan kalau user hanya punya satu outlet jual | Outlet-nya sudah pasti, jadi kasir tidak perlu memilih, apa pun role-nya. Dengan lebih dari satu outlet jual, `outlet_id` wajib. |
 
@@ -32,7 +32,7 @@ Semua data di daftar kebutuhan sudah tersedia. Kontraknya berbeda di empat hal:
 
 ## Hak akses Kasir
 
-Kasir = user yang semua role-nya STAFF. Ia hanya punya izin `orders` READ/CREATE dan `restaurant_tables` READ. Datanya
+Kasir = user yang semua role-nya STAFF. Ia hanya punya izin `orders` READ/CREATE dan `restaurant_tables` READ. Menerima bayar dan mengubah Status pesanan lewat endpoint `POST` di bawah. Datanya
 dibatasi ke Outlet Kasir-nya: outlet yang dipasang di data karyawannya, dari company yang sama.
 
 Outlet Kasir berlaku untuk karyawan dengan role apa pun. Manager atau Owner yang juga karyawan dengan outlet terisi bisa
@@ -50,7 +50,11 @@ Endpoint yang bisa dipakai Kasir:
 - `GET /orders`
 - `GET /orders/{id}`
 - `POST /orders/{id}/complete` (izin `orders` READ; hanya mengubah Order Paid menjadi Completed)
+- `POST /orders/{id}/pay` (Order Unpaid menjadi Paid dan Completed)
+- `POST /orders/{id}/fulfillment` (Status pesanan, termasuk batal dengan `cancel_reason`)
+- `GET /orders/{id}/history`
 - `GET /restaurant-tables`
+- `POST /realtime/ticket`, `GET /realtime/orders`, `GET /realtime/stream` (SSE)
 
 Endpoint lain menjawab 403, termasuk `/products`, `/product-categories`, `/orders/summary/today`, serta `PUT` dan
 `DELETE /orders/{id}`.
@@ -91,7 +95,8 @@ Contoh respons:
 {
   "order_methods":    [{ "lookup_item_id": "…", "lookup_string": "ORDER_DINE_IN", "lookup_caption": "Dine-in" }],
   "payment_methods":  [{ "lookup_item_id": "…", "lookup_string": "METHOD_CASH",   "lookup_caption": "Tunai" }],
-  "payment_statuses": [{ "lookup_item_id": "…", "lookup_string": "PAY_PAID",      "lookup_caption": "Paid" }]
+  "payment_statuses": [{ "lookup_item_id": "…", "lookup_string": "PAY_PAID",      "lookup_caption": "Paid" }],
+  "fulfillment_statuses": [{ "lookup_item_id": "…", "lookup_string": "FUL_PENDING", "lookup_caption": "Pending" }]
 }
 ```
 
@@ -125,11 +130,11 @@ pada Order Dine-in.
 
 Body: `{ "outlet_id", "items": [{ "product_id", "quantity" }] }` (`outlet_id` boleh kosong kalau user hanya punya satu outlet jual).
 
-Respons: `{ subtotal, discount_amount, tax_amount, system_fee_amount, grand_total }`.
+Respons: `{ subtotal, discount_amount, tax_percent, tax_amount, system_fee_amount, grand_total }`.
 
 - Rumusnya sama dengan create.
 - `grand_total` sudah memuat Biaya aplikasi (`system_fee_amount`).
-- Tampilkan angka ini, jangan hitung total di client.
+- Tampilkan angka ini. Client hanya menghitung sendiri saat offline, dengan rumus yang sama.
 
 ### 6. Buat Order: `POST /orders`
 
@@ -165,7 +170,7 @@ Pemetaan dari daftar kebutuhan:
 | `payment_method` `'cash' \| 'qris' \| 'card'` | Dikirim, wajib. Alias `cash`/`qris`/`card` diterima, begitu juga `lookup_string` (mis. `METHOD_CASH`). |
 | `table_id` (opsional, dine-in) | Dikirim. Hanya untuk Dine-in; dipasang pada Direct atau Takeaway → 400. |
 | `items[].product_id`, `quantity` (> 0), `notes` | Dikirim. |
-| `items[].product_name_at_sale`, `unit_price_at_sale`, `subtotal_price` | Diisi server dari katalog. Baca dari respons. |
+| `items[].product_name_at_sale`, `unit_price_at_sale`, `subtotal_price` | Diisi server dari katalog (penjualan offline: dari struk). Baca dari respons. |
 
 Field yang tidak ada di daftar kebutuhan:
 
