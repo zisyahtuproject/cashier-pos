@@ -1,0 +1,5 @@
+node_modules
+.next
+# Secret dan env dev tidak boleh masuk image
+.env*
+.git
