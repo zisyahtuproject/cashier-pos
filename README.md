@@ -40,7 +40,7 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
 ## Fitur Utama
 
 - **Server-Side Preload**: Sesi & katalog outlet dimuat langsung di server (`page.tsx`) saat halaman dibuka.
-- **Katalog & Keranjang**: Pencarian nama/SKU (shortcut `/`), filter kategori, catatan per item, dan stok real-time (`null` = stok tidak dilacak).
+- **Katalog & Keranjang**: Pencarian nama/SKU (shortcut `/`), filter kategori, catatan per item, dan stok real-time (`0` = tidak bisa dipilih).
 - **Pembayaran Tunai & Struk Thermal 58mm**: Input nominal dengan format Rupiah, pilihan cepat pecahan uang Indonesia, dan cetak struk 58mm.
 - **Pesanan Masuk (Real-Time)**: Menerima Order meja dari app `order` lewat SSE, melihat rincian item dan catatan, menerima pembayaran (**Terima & Lunas**, dengan uang diterima), serta mengelola status (**Proses**, **Siap Disajikan**, **Selesai**, **Dibatalkan** dengan alasan wajib).
 - **Mode Offline & PWA**: Mendukung instalasi PWA dan penyimpanan cache katalog/antrean transaksi offline di IndexedDB dengan auto-sync saat kembali online.

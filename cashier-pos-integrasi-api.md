@@ -117,7 +117,7 @@ Pemetaan dari daftar kebutuhan ke field katalog:
 | `product_type` → `Product.categoryId` | `product_categories: { category_id, category_name } \| null` | Kategori produk milik company. `product_type` adalah jenis produk (bahan atau jadi), bukan kategori. |
 | `detail` → `Product.detail` | `detail` | |
 | `is_active` → `Product.isActive` | — | Katalog hanya berisi produk aktif yang bisa dijual di outlet itu. |
-| (tidak ada) | `stock` | Sisa stok di Section penjualan. Untuk produk beresep, jumlah porsi. `null` = stok tidak dilacak. |
+| (tidak ada) | `stock` | Sisa stok di Section penjualan. Untuk produk beresep, jumlah porsi. `0` bila produk belum punya saldo atau outlet tanpa Section penjualan; tidak pernah `null`. |
 
 Urutannya sudah sesuai nama produk.
 
