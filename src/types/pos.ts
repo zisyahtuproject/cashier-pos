@@ -64,7 +64,7 @@ export interface Product {
   unitPrice?: number; // unit_price
   unitDiscount?: number; // unit_discount
   price: number; // unit_price - unit_discount
-  stock: number | null; // null = stok tidak dilacak
+  stock: number | null; // 0 = tidak bisa dipilih; API tidak mengirim null
   categoryId: string;
   categoryName: string;
   detail?: string;
