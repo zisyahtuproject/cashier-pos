@@ -4,6 +4,9 @@ export const API_BASE_URL =
 export const AUTH_URL =
   process.env.NEXT_PUBLIC_AUTH_URL || 'http://localhost:3200';
 
+export const DASHBOARD_URL =
+  process.env.NEXT_PUBLIC_DASHBOARD_URL || 'http://localhost:3000';
+
 export const SUBSCRIPTION_INACTIVE_CODE = 'SUBSCRIPTION_INACTIVE';
 
 export class ApiError extends Error {
@@ -42,16 +45,8 @@ export function redirectToAuth(reason?: string) {
   window.location.replace(url.toString());
 }
 
-export async function logoutToAuth() {
-  try {
-    await fetch(`${API_BASE_URL}/auth/logout`, {
-      method: 'POST',
-      credentials: 'include',
-    });
-  } catch {
-    // Abaikan error jaringan saat logout
-  }
-  redirectToAuth();
+export function goToDashboard() {
+  window.location.assign(DASHBOARD_URL);
 }
 
 export function generateIdempotencyKey(): string {

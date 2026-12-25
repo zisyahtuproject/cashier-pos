@@ -22,7 +22,7 @@ import {
   Printer,
   Moon,
   Sun,
-  LogOut,
+  LayoutDashboard,
   RefreshCw,
   AlertCircle,
   CloudOff,
@@ -52,7 +52,7 @@ import {
   apiFetch,
   API_BASE_URL,
   generateIdempotencyKey,
-  logoutToAuth,
+  goToDashboard,
   redirectToAuth,
 } from '@/lib/api';
 import {
@@ -1727,11 +1727,11 @@ export function CashierWorkspace({
           </p>
           <button
             type="button"
-            onClick={() => void logoutToAuth()}
+            onClick={goToDashboard}
             className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
           >
-            <LogOut className="h-3.5 w-3.5" />
-            Keluar
+            <LayoutDashboard className="h-3.5 w-3.5" />
+            Dashboard
           </button>
         </div>
       </div>
@@ -1843,12 +1843,12 @@ export function CashierWorkspace({
 
           <button
             type="button"
-            onClick={() => void logoutToAuth()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-rose-600 transition hover:border-rose-200 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-800 dark:text-rose-400 dark:hover:bg-rose-950/40"
-            title="Keluar"
+            onClick={goToDashboard}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            title="Dashboard"
           >
-            <LogOut className="h-4 w-4" />
-            <span className="hidden sm:inline">Keluar</span>
+            <LayoutDashboard className="h-4 w-4" />
+            <span className="hidden sm:inline">Dashboard</span>
           </button>
 
           <button

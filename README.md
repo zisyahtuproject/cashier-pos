@@ -11,6 +11,7 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
 - **Redirect Otomatis**:
   - `401 Unauthorized` → redirect ke `${NEXT_PUBLIC_AUTH_URL}?reason=SESSION_EXPIRED`.
   - `403 SUBSCRIPTION_INACTIVE` → redirect ke `${NEXT_PUBLIC_AUTH_URL}?reason=<reason>`.
+- **Tombol Dashboard**: Membuka `NEXT_PUBLIC_DASHBOARD_URL`; Sesi login tetap aktif, logout dilakukan dari dashboard.
 - **CORS**: Origin `cashier-pos` (mis. `http://localhost:3000`) harus terdaftar di `CORS_ORIGIN` pada `.env` `api-pos`.
 
 ---
@@ -20,7 +21,6 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
 | Endpoint                     | Method | Kegunaan di `cashier-pos`                                                                                   |
 | ---------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- |
 | `/auth/rbac-menu`            | `GET`  | Cek sesi, ambil `user`, `outlets[]` (`has_tables`, `has_order_methods`), dan `companies[]` (fee dan pajak). |
-| `/auth/logout`               | `POST` | Hapus cookie `pos_session` lalu redirect ke `auth`.                                                         |
 | `/orders/options`            | `GET`  | Ambil `order_methods`, `payment_methods`, `payment_statuses` (`PAY_PAID`), dan `fulfillment_statuses`.      |
 | `/orders/catalog`            | `GET`  | Ambil daftar produk aktif per outlet (`unit_price`, `unit_discount`, `stock`, `product_categories`).        |
 | `/restaurant-tables`         | `GET`  | Ambil daftar meja (hanya dipanggil bila `has_tables = true`).                                               |
@@ -70,6 +70,7 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
    ```env
    NEXT_PUBLIC_API_URL=http://localhost:5000/api/v1
    NEXT_PUBLIC_AUTH_URL=http://localhost:3200
+   NEXT_PUBLIC_DASHBOARD_URL=http://localhost:3000
    ```
 
 3. **Jalankan server development**
