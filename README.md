@@ -4,7 +4,7 @@ Frontend aplikasi kasir (Point of Sale) berbasis Next.js untuk **Zisyahtu POS** 
 
 ---
 
-## Arsitektur & Alur Autentikasi
+## Arsitektur & Alur Autentikasi 
 
 - **Sesi Login**: Menggunakan cookie `httpOnly` (`pos_session`) yang diterbitkan oleh `api-pos` saat user login melalui aplikasi `auth`.
 - **Semua Request**: Mengirim `credentials: 'include'` ke `NEXT_PUBLIC_API_URL`.
