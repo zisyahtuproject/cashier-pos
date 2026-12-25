@@ -10,6 +10,7 @@ COPY . .
 # NEXT_PUBLIC_* tertanam di bundle: ganti nilainya berarti build ulang.
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_AUTH_URL
+ARG NEXT_PUBLIC_DASHBOARD_URL
 RUN npm run build
 
 ENV NODE_ENV=production
